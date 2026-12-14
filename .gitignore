@@ -1,0 +1,14 @@
+/dist/
+/runtime/
+/.venv/
+__pycache__/
+*.py[cod]
+*.cbz
+*.pdf
+*.zip
+*.part
+.env
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
