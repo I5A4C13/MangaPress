@@ -41,7 +41,11 @@ function Reset-Plan {
     $valid=$ui.SourceBox.Text.Trim() -and ($ui.InPlace.IsChecked -or $ui.ExportBox.Text.Trim())
     $ui.PreviewButton.IsEnabled=[bool]$valid
     if($valid){
-        Show-Notice 'Ready to preview' (Get-ZoomLabel)
+        if($ui.RenameOld.IsChecked){
+            Show-Notice 'Preview before renaming' 'Matching old books will be listed with their new names. No files change during preview.'
+        }else{
+            Show-Notice 'Ready to preview' (Get-ZoomLabel)
+        }
     }else{
         Show-Notice 'Choose your folders' (Get-ZoomLabel)
     }
@@ -59,7 +63,10 @@ function Show-Book {
     $r=$row.Record
     $ui.FileName.Text=if($r.output){[IO.Path]::GetFileName($r.output)}else{$r.name}
     $ui.Location.Text="Source: "+$r.folder
-    if($r.output){$ui.Location.Text+=[Environment]::NewLine+"Save to: "+$r.output}
+    if($r.rename_from){
+        $ui.Location.Text+=[Environment]::NewLine+"Rename: "+[IO.Path]::GetFileName($r.rename_from)+"  →  "+[IO.Path]::GetFileName($r.output)
+        $ui.Location.Text+=[Environment]::NewLine+"Folder: "+[IO.Path]::GetDirectoryName($r.output)
+    }elseif($r.output){$ui.Location.Text+=[Environment]::NewLine+"Output: "+$r.output}
     $ui.Warning.Text=$row.Message
     $ui.Warning.Visibility=if($row.Message){"Visible"}else{"Collapsed"}
     $ui.Details.Text=''
@@ -81,7 +88,7 @@ function Show-Records {
 function Show-Plan($records){
     $state.rows=@(foreach($r in $records){
         if(!$r.count -and !$r.issues.Count -and !$r.kept.Count){continue}
-        $label=if($r.token){'Ready'}else{'On hold'}
+        $label=if($r.rename_from){'Rename'}elseif($r.token){'Ready'}elseif($r.existing){'Existing'}else{'On hold'}
         $message=$r.issues -join [Environment]::NewLine
         if($r.kept.Count){
             $message+=([Environment]::NewLine+'Existing files kept: '+($r.kept -join ', ')).TrimEnd()
@@ -92,27 +99,38 @@ function Show-Plan($records){
     })
     $count=$state.rows.Count
     $ready=@($state.rows | Where-Object {$_.Record.token}).Count
-    $ui.Summary.Text="$ready ready   ·   $($count-$ready) on hold"
+    $existing=@($state.rows | Where-Object {$_.Record.existing}).Count
+    $rename=@($state.rows | Where-Object {$_.Record.rename_from}).Count
+    $ui.Summary.Text="$($ready-$rename) new   ·   $rename to rename   ·   $existing existing   ·   $($count-$ready-$existing) on hold"
     if(!$count){
         Show-Notice 'No images found' 'Choose a folder with JPG, PNG or WebP images.'
         return
     }
     Show-Records
     $ui.CreateButton.IsEnabled=($ready -gt 0)
-    $ui.CreateButton.Content="Export all ($ready)"
-    $ui.Status.Text=if($ready){
+    $ui.CreateButton.Content=if($rename -and $ready -eq $rename){"Rename all ($ready)"}elseif($rename){"Export & rename ($ready)"}else{"Export all ($ready)"}
+    $ui.Status.Text=if($rename){
+        "$rename matching books will change names only. No file will be overwritten."
+    }elseif($ready){
         Get-ZoomLabel
-    }else{'No titles are ready. Select a folder to see why.'}
+    }elseif($existing -eq $count){'All output files already exist. No files will be changed.'}
+    else{'No titles are ready. Select a folder to see why.'}
 }
 function Show-Saved($results){
     $done=@{}
     foreach($entry in $results){$done[$entry.token]=$entry}
     $total=0
+    $renamed=0
     foreach($row in $state.rows){
         if(!$row.Record.token){continue}
         $entry=$done[$row.Record.token]
         if($entry.saved){
-            $row.Caption="Saved   ·   $($row.Record.count) pages"
+            if($entry.renamed){
+                $row.Caption="Renamed   ·   $($row.Record.count) pages"
+                $renamed++
+            }else{
+                $row.Caption="Saved   ·   $($row.Record.count) pages"
+            }
             $total++
         }else{
             $row.Caption='Skipped'
@@ -120,7 +138,7 @@ function Show-Saved($results){
         }
     }
     Show-Records
-    $ui.Summary.Text="$total saved   ·   $($state.rows.Count-$total) skipped"
+    $ui.Summary.Text="$($total-$renamed) saved   ·   $renamed renamed   ·   $($state.rows.Count-$total) skipped"
     $ui.Status.Text='Export finished. Preview again to check for changes.'
     $ui.CreateButton.Content='Export all'
     $ui.CreateButton.IsEnabled=$false
@@ -134,6 +152,7 @@ function Start-Reader([bool]$writing){
     if($state.worker){return}
     $to=if($ui.InPlace.IsChecked){$ui.SourceBox.Text}else{$ui.ExportBox.Text}
     $params=@{Source=$ui.SourceBox.Text.Trim().Trim('"');OutputDir=$to.Trim().Trim('"');Format=(Get-BookFormat);Json=$true}
+    if($ui.RenameOld.IsChecked){$params.RenameOld=$true}
     if($ui.Pdf.IsChecked -and $ui.ExtraSmooth.IsChecked){$params.ExtraSmooth=$true}
     if(!$params.Source -or !$params.OutputDir){return}
     if($writing){
@@ -176,6 +195,8 @@ $timer.Add_Tick({Receive-Reader})
 $ui.PickSource.Add_Click({Select-Location $ui.SourceBox 'Choose the source folder'})
 $ui.PickExport.Add_Click({Select-Location $ui.ExportBox 'Choose the export folder'})
 $ui.InPlace.Add_Click({Reset-Plan})
+$ui.RenameOld.Add_Checked({Reset-Plan})
+$ui.RenameOld.Add_Unchecked({Reset-Plan})
 $ui.SourceBox.Add_TextChanged({Reset-Plan})
 $ui.ExportBox.Add_TextChanged({Reset-Plan})
 $ui.Cbz.Add_Checked({Reset-Plan})

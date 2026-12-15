@@ -16,12 +16,12 @@ READER = Path(__file__).resolve().parent / "reader.py"
 PAGE_NAMES = ["1.png", "2.png", "10.png"]
 
 
-def make_book(folder):
+def make_book(folder, blue=225, pattern="{}.png"):
     folder.mkdir(parents=True)
     for number in (10, 2, 1):
-        image = Image.new("RGB", (32, 48), (10 * number, 125, 225))
+        image = Image.new("RGB", (32, 48), (10 * number, 125, blue))
         ImageDraw.Draw(image).line((0, 0, number, 47), fill="white")
-        image.save(folder / f"{number}.png")
+        image.save(folder / pattern.format(number))
     return folder
 
 
@@ -73,6 +73,98 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(Path(record["output"]), self.out / (self.book.name + ".pdf"))
         self.assertTrue(record["token"])
 
+    def test_title_from_page_names_is_used_for_pdf_and_cbz(self):
+        folder = make_book(self.source / "Scans", pattern="星空_{}.png")
+        names = ["星空_1.png", "星空_2.png", "星空_10.png"]
+        before = snapshot(folder)
+        for fmt in ("pdf", "cbz"):
+            with self.subTest(fmt=fmt):
+                record, = self.preview(source=folder, fmt=fmt)
+                self.assertEqual(record["pages"], names)
+                expected = self.out / f"星空.{fmt}"
+                self.assertEqual(Path(record["output"]), expected)
+                result = self.cli("--write", record["token"], source=folder, fmt=fmt)
+                self.assertEqual(Path(result["saved"]), expected)
+                if fmt == "pdf":
+                    self.assertEqual(PdfReader(expected).metadata.title, "星空")
+                else:
+                    with ZipFile(expected) as archive:
+                        self.assertEqual(
+                            [archive.read(n) for n in archive.namelist()],
+                            [before[Path(name)] for name in names],
+                        )
+        self.assertEqual(snapshot(folder), before)
+
+    def test_titles_keep_volume_numbers_and_resolution_tags(self):
+        cases = [
+            ("Volume scans", "Vol 2 ({:03}).png", "Vol 2.pdf"),
+            ("HD scans", "Book_{:02} [2560px].png", "Book [2560px].pdf"),
+            ("Plain pages", "{:03}.png", "Plain pages.pdf"),
+            ("Generic prefix", "page_{:03}.png", "Generic prefix.pdf"),
+        ]
+        for folder, pattern, _ in cases:
+            make_book(self.source / folder, pattern=pattern)
+        records = {Path(r["folder"]).name: r for r in self.preview(source=self.source)}
+        for folder, pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                record = records[folder]
+                self.assertTrue(record["token"], record["issues"])
+                self.assertEqual(Path(record["output"]), self.out / folder / expected)
+                self.assertEqual(record["pages"], [pattern.format(i) for i in (1, 2, 10)])
+
+    def test_legacy_folder_output_blocks_duplicate_until_destination_changes(self):
+        folder = make_book(self.source / "Scans", pattern="星空_{}.png")
+        self.out.mkdir()
+        legacy = self.out / "Scans.pdf"
+        legacy.write_bytes(b"Previous export")
+        blocked, = self.preview(source=folder)
+        self.assertTrue(blocked["existing"])
+        self.assertFalse(blocked["token"])
+        alternate = self.root / "Alternate"
+        ready, = self.preview(source=folder, output=alternate)
+        self.assertFalse(ready["existing"])
+        self.assertTrue(ready["token"], ready["issues"])
+        self.assertEqual(Path(ready["output"]), alternate / "星空.pdf")
+        self.assertEqual(legacy.read_bytes(), b"Previous export")
+        self.assertFalse((self.out / "星空.pdf").exists())
+
+    def make_legacy_pdf(self):
+        record, = self.preview(output=self.book)
+        result = self.cli("--write", record["token"], output=self.book)
+        legacy = self.book / f"{self.book.name}.pdf"
+        self.assertEqual(Path(result["saved"]), legacy)
+        for name in PAGE_NAMES:
+            (self.book / name).rename(self.book / f"星空_{name}")
+        return legacy
+
+    def test_opt_in_batch_rename_preserves_pdf_and_original_pages(self):
+        legacy = self.make_legacy_pdf()
+        target = self.book / "星空.pdf"
+        before = snapshot(self.book)
+        blocked, = self.preview(output=self.book)
+        self.assertFalse(blocked["token"])
+        record, = self.preview("--rename-old", output=self.book)
+        self.assertEqual(Path(record["rename_from"]), legacy)
+        self.assertEqual(Path(record["output"]), target)
+        self.assertTrue(record["token"], record["issues"])
+        self.assertEqual(snapshot(self.book), before)
+        result = self.cli("--rename-old", output=self.book, tokens=[record["token"]])
+        self.assertTrue(result["results"][0]["renamed"])
+        self.assertFalse(legacy.exists())
+        expected = before.copy()
+        expected[Path(target.name)] = expected.pop(Path(legacy.name))
+        self.assertEqual(snapshot(self.book), expected)
+
+    def test_legacy_rename_skips_a_destination_created_after_preview(self):
+        self.make_legacy_pdf()
+        record, = self.preview("--rename-old", output=self.book)
+        self.assertTrue(record["token"], record["issues"])
+        (self.book / "星空.pdf").write_bytes(b"Existing destination")
+        before = snapshot(self.book)
+        result = self.cli("--rename-old", output=self.book, tokens=[record["token"]])
+        self.assertIn("issue", result["results"][0])
+        self.assertEqual(snapshot(self.book), before)
+
     def test_pdf_pixels_order_and_smoothing(self):
         before = snapshot(self.book)
         for extra in (False, True):
@@ -119,6 +211,7 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("error", self.cli("--write", record["token"]))
         blocked, = self.preview()
         self.assertFalse(blocked["token"])
+        self.assertTrue(blocked["existing"])
         self.assertTrue(blocked["issues"])
         self.assertEqual(existing.read_bytes(), b"Existing file")
 
@@ -140,6 +233,56 @@ class ReaderTests(unittest.TestCase):
         }
         self.assertEqual(set(self.out.rglob("*.pdf")), expected)
         self.assertEqual(snapshot(self.source), before)
+
+    def test_nested_folders_export_only_their_own_pages(self):
+        # Same filenames at every level, different pixels in each book.
+        child = make_book(self.book / "Bonus", blue=150)
+        grandchild = make_book(child / "Extras", blue=75)
+        folders = (self.book, child, grandchild)
+        before = snapshot(self.book)
+        for fmt in ("pdf", "cbz"):
+            with self.subTest(fmt=fmt):
+                records = self.preview(fmt=fmt)
+                self.assertEqual({Path(r["folder"]) for r in records}, set(folders))
+                for record in records:
+                    self.assertTrue(record["token"], record["issues"])
+                    self.assertEqual(record["pages"], PAGE_NAMES)
+                result = self.cli(fmt=fmt, tokens=[r["token"] for r in records])
+                outputs = {
+                    self.out / folder.relative_to(self.book) / f"{folder.name}.{fmt}": folder
+                    for folder in folders
+                }
+                self.assertEqual({Path(r["saved"]) for r in result["results"]}, set(outputs))
+                for output, folder in outputs.items():
+                    if fmt == "pdf":
+                        doc = PdfReader(output)
+                        self.assertEqual(len(doc.pages), len(PAGE_NAMES))
+                        for page, name in zip(doc.pages, PAGE_NAMES):
+                            image_ref, = page["/Resources"]["/XObject"].values()
+                            with Image.open(folder / name) as original:
+                                self.assertEqual(image_ref.get_object().get_data(), original.tobytes())
+                    else:
+                        with ZipFile(output) as archive:
+                            self.assertEqual(
+                                [archive.read(n) for n in archive.namelist()],
+                                [(folder / name).read_bytes() for name in PAGE_NAMES],
+                            )
+        self.assertEqual(snapshot(self.book), before)
+
+    def test_existing_child_pdf_does_not_block_in_place_parent(self):
+        child = make_book(self.book / "Bonus", blue=150)
+        (child / "Bonus.pdf").write_bytes(b"Existing book")
+        (self.book / "Another title.pdf").write_bytes(b"Unrelated book")
+        before = snapshot(self.book)
+        records = self.preview(output=self.book)
+        ready = [r for r in records if r["token"]]
+        self.assertEqual([Path(r["folder"]) for r in ready], [self.book])
+        self.cli(output=self.book, tokens=[ready[0]["token"]])
+        parent_pdf = self.book / f"{self.book.name}.pdf"
+        self.assertEqual(len(PdfReader(parent_pdf).pages), len(PAGE_NAMES))
+        after = snapshot(self.book)
+        del after[Path(parent_pdf.name)]
+        self.assertEqual(after, before)
 
     def test_uncertain_groups_are_held_for_review(self):
         duplicate = self.book / "01.png"

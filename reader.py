@@ -33,6 +33,16 @@ def inspect(p):
         im.verify()
         return size
 
+def page_rgb(original):
+    rgb = ImageOps.exif_transpose(original)
+    if 'A' in rgb.getbands() or 'transparency' in rgb.info:
+        rgba = rgb.convert('RGBA')
+        rgb = Image.new('RGB', rgba.size, 'white')
+        rgb.paste(rgba, mask=rgba.getchannel('A'))
+    elif rgb.mode != 'RGB':
+        rgb = rgb.convert('RGB')
+    return rgb
+
 def draw_page(canvas, path, extra_smooth):
     with Image.open(path) as original:
         original.load()
@@ -42,13 +52,7 @@ def draw_page(canvas, path, extra_smooth):
             image = str(path)
             pixels = (w, h)
         else:
-            rgb = ImageOps.exif_transpose(original)
-            if 'A' in rgb.getbands() or 'transparency' in rgb.info:
-                rgba = rgb.convert('RGBA')
-                rgb = Image.new('RGB', rgba.size, 'white')
-                rgb.paste(rgba, mask=rgba.getchannel('A'))
-            elif rgb.mode != 'RGB':
-                rgb = rgb.convert('RGB')
+            rgb = page_rgb(original)
             w, h = rgb.size
             if extra_smooth:
                 # Optional fallback for viewers that ignore the PDF interpolation hint.
@@ -63,10 +67,10 @@ def draw_page(canvas, path, extra_smooth):
         canvas.showPage()
         return pixels
 
-def make_pdf(pages, extra_smooth=False):
+def make_pdf(pages, extra_smooth=False, title=None):
     buf = BytesIO()
     canvas = Canvas(buf, pageCompression=1)
-    canvas.setTitle(pages[0].parent.name)
+    canvas.setTitle(title or pages[0].parent.name)
     sizes = [draw_page(canvas, p, extra_smooth) for p in pages]
     canvas.save()
     del canvas
@@ -97,23 +101,123 @@ def make_cbz(pages):
             raise ValueError('CBZ verification failed.')
     return buf.getvalue()
 
+def book_title(files, folder_name, issues):
+    """Drop the one varying page counter. Keep fixed volume and edition numbers."""
+    if not files:
+        return folder_name
+    parts = [re.split(r'([0-9]+)', p.stem) for p in files]
+    if len(files) == 1:
+        # A standalone page has no shared pattern to establish a title.
+        return folder_name
+    ambiguous = 'Mixed titles, versions or unclear page numbers.'
+    if len({len(row) for row in parts}) != 1:
+        issues.append(ambiguous)
+        return folder_name
+    varying = [i for i,col in enumerate(zip(*parts)) if len(set(col)) > 1]
+    if len(varying) != 1 or varying[0] % 2 != 1:
+        issues.append(ambiguous)
+        return folder_name
+    i = varying[0]
+    if len({int(row[i]) for row in parts}) != len(files):
+        issues.append('Duplicate page numbers.')
+        return folder_name
+    left = ''.join(parts[0][:i]).rstrip()
+    right = ''.join(parts[0][i+1:]).lstrip()
+    if re.match(r'(?i)(?:px|dpi|ppi)\b', right) or re.search(
+            r'(?i)(?:^|[\s_.(\[-])(?:ver(?:sion)?|v)[ ._-]*$', left):
+        issues.append('Version or resolution varies. Check the grouping.')
+        return folder_name
+    # Match "(2)", "[02]", "第2页", "Page_02" and similar markers.
+    pairs = {'(':')', '[':']', '（':'）', '【':'】', '{':'}'}
+    for _ in range(2):
+        if left.endswith('第') and right.startswith(('页','頁')):
+            left, right = left[:-1].rstrip(), right[1:].lstrip()
+        left = re.sub(r'(?i)(?:^|[\s_\-.]+)(?:page|pg|p)[\s_.-]*$', '', left).rstrip()
+        if left and right and pairs.get(left[-1]) == right[0]:
+            left, right = left[:-1].rstrip(), right[1:].lstrip()
+    separators = ' \t._-–—　'
+    title = ' '.join(t for t in (left.rstrip(separators), right.lstrip(separators)) if t)
+    if not title or re.fullmatch(r'(?i)(?:p|page|pg|[0-9]+|[\[(]?\d+px[\])]?)', title):
+        return folder_name
+    if (os.path.isreserved(title) if hasattr(os.path, 'isreserved') else Path(title).is_reserved()) or len((title+'.pdf').encode('utf-16-le')) > 510:
+        issues.append('The shared title is not a valid Windows output name.')
+        return folder_name
+    return title
+
+
+def pdf_matches(path, files):
+    # Require the layout and metadata of an old export, plus every source page
+    # in order. A copied, annotated or unrelated book must never be renamed
+    # based on the filename alone.
+    with path.open('rb') as stream:
+        doc = PdfReader(stream)
+        info = doc.metadata
+        if (not info or not (info.producer or '').startswith('ReportLab PDF Library')
+                or info.title not in (path.stem, 'untitled') or len(doc.pages) != len(files)):
+            return False
+        for index, source in enumerate(files):
+            page = doc.pages[index]
+            objects = page['/Resources']['/XObject']
+            if len(objects) != 1 or page.get('/Annots') or page.rotation:
+                return False
+            obj = next(iter(objects.values())).get_object()
+            if obj['/Subtype'] != '/Image':
+                return False
+            ops = [op for _,op in page.get_contents().operations]
+            if ops != [b'cm', b'BT', b'Tf', b'TL', b'ET', b'q', b'cm', b'Do', b'Q']:
+                return False
+            with Image.open(source) as im:
+                if '/DCTDecode' in obj['/Filter']:
+                    if im.format != 'JPEG' or obj.get_data() != source.read_bytes():
+                        return False
+                else:
+                    rgb = page_rgb(im)
+                    dims = (obj['/Width'], obj['/Height'])
+                    if dims == (2*rgb.width, 2*rgb.height):
+                        rgb = rgb.resize(dims, Image.Resampling.BICUBIC)
+                    if dims != rgb.size or obj.get_data() != rgb.tobytes():
+                        return False
+            # Avoid retaining all decompressed RGB pages in pypdf's stream cache.
+            obj.decoded_self = None
+    return True
+
+
+def matches_legacy(path, files):
+    if path.suffix.lower()=='.pdf':
+        return pdf_matches(path, files)
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if len(entries) != len(files):
+            return False
+        for i,(entry,src) in enumerate(zip(entries, files),1):
+            if (entry.filename != f'{i:06d}{src.suffix}' or entry.file_size != src.stat().st_size
+                    or archive.read(entry) != src.read_bytes()):
+                return False
+    return True
+
+
+
 def scan(folder):
     check(folder)
+    # Each folder is a separate book. Only its direct files belong to this page list.
     dirs, files, unknown, kept = [], [], [], []
     for p in sorted(folder.iterdir(), key=key):
         if p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             unknown.append(p.name+' (link)')
         elif p.is_dir():
             dirs.append(p)
-        elif p.name.casefold() in {(folder.name+ext).casefold() for ext in ('.pdf','.cbz')}:
+        elif p.suffix.lower() in ('.pdf', '.cbz'):
             kept.append(p.name)
         elif p.suffix.lower() in ('.jpg','.jpeg','.png','.webp'):
             files.append(p)
         else:
             unknown.append(p.name)
-    dst = out / folder.relative_to(root) / (folder.name+'.'+args.format)
     issues, sizes, manifest = [], set(), []
-    token = ''
+    token, rename_from = '', ''
+    existing = False
+    title = book_title(files, folder.name, issues)
+    legacy = out / folder.relative_to(root) / (folder.name+'.'+args.format)
+    dst = legacy.with_name(title+'.'+args.format)
     if files:
         check(dst)
         for p in files:
@@ -123,27 +227,40 @@ def scan(folder):
                 sizes.add(inspect(p))
             except Exception as e:
                 issues.append(f'{p.name}: {e}')
-        parts = [re.fullmatch(r'(.*?)([0-9]+)([^0-9]*)',p.stem) for p in files]
-        if not all(parts) or len({(m[1],m[3]) for m in parts if m})!=1:
-            issues.append('Mixed titles, versions or unclear page numbers.')
-        elif len({int(m[2]) for m in parts})!=len(files):
-            issues.append('Duplicate page numbers.')
         if len({p.suffix.lower().replace(".jpeg",".jpg") for p in files})>1:
             issues.append('Mixed image formats. Check for multiple versions.')
         if len({max(s) for s in sizes})>1:
             issues.append('Different long-edge sizes. Check for multiple versions.')
-        if dirs:
-            issues.append('Images and subfolders are mixed in this folder.')
         if dst.exists():
-            issues.append('The output already exists. Choose another location.')
+            existing = dst.is_file()
+            issues.append('This file already exists and will be kept unchanged.' if existing
+                          else 'A folder already uses this output name.')
     if unknown:
         issues.append('Unsupported or unrecognized files: '+', '.join(unknown))
+    if files and not issues and legacy != dst:
+        check(legacy)
+        if legacy.is_file():
+            if not args.rename_old:
+                existing = True
+                issues.append(f'Kept {legacy.name}. Enable "Rename matching old books" to check it.')
+            else:
+                try:
+                    st = legacy.stat()
+                    if matches_legacy(legacy,files):
+                        rename_from = str(legacy)
+                        manifest.append((rename_from,st.st_size,st.st_mtime_ns,st.st_ino))
+                    else:
+                        issues.append(f'Kept {legacy.name}. It does not match all the original pages.')
+                except Exception:
+                    issues.append(f'Kept {legacy.name}. Could not verify this book.')
     if files and not issues:
-        token = hashlib.sha256(repr((str(folder),str(dst),manifest,args.extra_smooth)).encode()).hexdigest()[:12]
+        identity = (str(folder),str(dst),manifest,args.extra_smooth,args.rename_old)
+        token = hashlib.sha256(repr(identity).encode()).hexdigest()[:12]
     yield dict(name=folder.name, folder=str(folder), relative=str(folder.relative_to(root)),
                output=str(dst) if files else '', pages=[p.name for p in files],
                count=len(files), sizes=[f'{w} x {h}' for w,h in sorted(sizes)],
-               kept=kept, issues=issues, token=token)
+               kept=[n for n in kept if str(folder/n) != rename_from], issues=issues,
+               existing=existing, rename_from=rename_from, token=token)
     for d in dirs:
         yield from scan(d)
 
@@ -181,8 +298,7 @@ def run():
                 results.append(dict(token=token,issue='Files or destination changed. Preview again.'))
                 continue
             try:
-                save(row)
-                results.append(dict(token=token,saved=row['output']))
+                results.append(dict(token=token, **save(row)))
             except Exception as e:
                 results.append(dict(token=token,issue=str(e)))
             finally:
@@ -202,7 +318,15 @@ def save(r):
         check(Path(r['folder']) / name)
     pages=[Path(r['folder']) / name for name in r['pages']]
     dst=Path(r['output'])
-    data=make_pdf(pages, args.extra_smooth) if args.format=='pdf' else make_cbz(pages)
+    if r['rename_from']:
+        old = Path(r['rename_from'])
+        check(old)
+        check(dst)
+        if os.name != 'nt' or not args.rename_old or old.parent != dst.parent:
+            raise ValueError('Invalid rename request.')
+        os.rename(old,dst)  # Windows refuses to overwrite an existing destination.
+        return dict(saved=str(dst),count=len(pages),renamed=True)
+    data=make_pdf(pages, args.extra_smooth, dst.stem) if args.format=='pdf' else make_cbz(pages)
     check(dst)
     dst.parent.mkdir(parents=True,exist_ok=True)
     # On Windows rename refuses to replace a destination file. Avoid exposing
@@ -226,7 +350,7 @@ def save(r):
 
 def display(result):
     if 'saved' in result:
-        print('Saved',result['saved'],result['count'],'pages')
+        print('Renamed' if result.get('renamed') else 'Saved',result['saved'],result['count'],'pages')
         return
     if args.format == 'pdf':
         print('PDF zoom:', 'Extra smooth (2x, larger files)' if args.extra_smooth else 'Smooth (original pixels)')
@@ -236,11 +360,13 @@ def display(result):
             print('Existing file preserved:',name)
         if r['count']:
             print('Images:',r['count'],'| First:',r['pages'][0],'| Last:',r['pages'][-1])
+            if r['rename_from']:
+                print('Rename from:',r['rename_from'])
             print('Output:',r['output'])
             print('Page order:',' -> '.join(r['pages']))
             print('Pixels:',', '.join(r['sizes']))
         for issue in r['issues']:
-            print('On hold:',issue)
+            print('Skipped:' if r['existing'] else 'On hold:',issue)
         if r['token']:
             print('Ready: -Group',r['token'])
     print('\nRead-only preview complete.')
@@ -252,6 +378,7 @@ if __name__=='__main__':
     parser.add_argument('format',choices=['pdf','cbz'])
     parser.add_argument('--write')
     parser.add_argument('--extra-smooth',action='store_true')
+    parser.add_argument('--rename-old',action='store_true')
     parser.add_argument('--batch',action='store_true')
     parser.add_argument('--json',action='store_true')
     args=parser.parse_args()

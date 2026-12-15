@@ -4,11 +4,11 @@ Turn numbered image folders into reading copies on Windows. Preview the page ord
 
 ## Download
 
-**[Download MangaPress 1.2.0 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v1.2.0/MangaPress-1.2.0-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
+**[Download MangaPress 1.2.1 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v1.2.1/MangaPress-1.2.1-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
 
 Extract the entire archive and double-click **MangaPress.cmd**. Keep the runtime folder beside the launcher. The Windows x64 release includes Python and the required libraries. The source code archives require a development environment.
 
-![MangaPress showing empty source and export fields, in-place saving, PDF and CBZ options](screenshot.png)
+![MangaPress showing empty source and export fields, in-place saving, optional renaming, PDF and CBZ options](screenshot.png)
 
 ## Make a reading copy
 
@@ -16,9 +16,15 @@ Extract the entire archive and double-click **MangaPress.cmd**. Keep the runtime
 2. Choose an **Export folder** outside the source, or check **Save next to the original images**.
 3. Choose **PDF** or **CBZ** and click **Preview files**. This step is read-only.
 4. Check the titles. Click a title to inspect its page order, dimensions and destination.
-5. Click **Export all** once. The count on the button shows how many books are ready. The app skips titles on hold.
+5. Click **Export all** once. With renaming enabled, the button changes to **Export & rename** or **Rename all** when a match is found. Existing targets and titles on hold are skipped.
 
 For example, a folder named `Volume 01` containing `10.png`, `1.png` and `2.png` produces `Volume 01.pdf` in the order **1, 2, 10**. If you select a parent folder, the export preserves its subfolders.
+
+Shared titles in the image names take priority. For example, `Star_01.png` and `Star_02.png` produce `Star.pdf`. Plain page numbers use the folder name.
+
+To rename earlier folder-named exports, use the same source and destination, check **Rename matching old books**, and preview again. Select a title marked **Rename** to check the old and new filenames before applying the batch. Only matching books can be renamed and their internal metadata stays unchanged. Existing target files are never replaced.
+
+Each folder contributes only its own pages. If `Volume 01` has three images and its `Extras` subfolder has two, you get a three-page `Volume 01.pdf` and a two-page `Extras/Extras.pdf`. The same rule applies to CBZ at any depth. An existing book only blocks its own output.
 
 | Format | What goes into the book |
 | --- | --- |
@@ -29,7 +35,7 @@ For example, a folder named `Volume 01` containing `10.png`, `1.png` and `2.png`
 ## What the preview checks
 
 - Use one title per folder and number each page. The app reads JPG, JPEG, PNG and WebP.
-- Duplicate page numbers, inconsistent names, different image formats or long-edge sizes, unsupported files and mixed images and subfolders can put a title on hold.
+- Duplicate page numbers, inconsistent names, different image formats or long-edge sizes, or unsupported files can put a title on hold.
 - The app cannot recognize different stories by looking at the artwork. Check the preview even when all titles are ready.
 - Existing output names are protected. Select another destination to make a second version. The app never changes original images.
 - Export checks the preview again using paths, names, file sizes, modification times and zoom settings. Newly added titles are excluded until the next preview.

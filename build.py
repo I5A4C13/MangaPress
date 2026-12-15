@@ -9,7 +9,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py",
        "README.txt", "THIRD_PARTY.md")
 PYTHON = (
