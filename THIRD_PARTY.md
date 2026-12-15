@@ -15,3 +15,13 @@ Additional license notices for fonts bundled with ReportLab are in
 runtime/packages/reportlab/fonts. The Windows runtime search path is
 configured in runtime/python314._pth. The build script checks SHA-256 for
 the Python archive and the four wheel downloads before extraction.
+
+## FFmpeg tools
+
+This preview includes the unmodified ffmpeg.exe and ffprobe.exe from
+[Gyan's FFmpeg 9.1 Windows essentials build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
+MangaPress launches them as separate programs. See `runtime/tools/LICENSE`
+for the GPL v3 license and `runtime/tools/README.txt` for the build
+configuration, source revision and library versions. The build identifies
+[FFmpeg revision 74e4393595](https://github.com/FFmpeg/FFmpeg/commit/74e4393595).
+The archive checksum is pinned in build.py.

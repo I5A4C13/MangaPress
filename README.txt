@@ -1,37 +1,52 @@
-MangaPress 1.2.1  |  Manga PDF Maker for Windows x64
+MangaPress 2.0 Preview 2  |  Comic & Media Converter for Windows x64
 
-1. Extract the entire ZIP to a local folder. Keep the runtime subfolder.
-2. Double-click MangaPress.cmd. No Python installation is needed.
-3. Select a comic folder or a parent folder with several titles.
-4. Choose a separate export folder, or check "Save next to the original images".
-5. Choose PDF or CBZ. Click "Preview files" and review the list and page order.
-6. Click "Export all" once to create all ready books. Titles on hold are skipped.
+Getting started
+1. Extract the entire archive to a new folder and run MangaPress.cmd.
+   Keep the runtime folder intact. No system installation is required.
+2. Drag a folder into Source folder or click Browse. Pick an export folder
+   outside the source, or enable Save beside originals.
+3. Switch on Comic books, Animations & video, or both. Preview files is
+   read-only. Select a row for the filenames, order and destination.
+4. Use Export selected for a sample. Verify playback on your phone before
+   using Export all. Only ready items in this preview are included.
+   When you change a folder or option, preview again.
 
-Use a separate folder for each comic with numbered JPG, PNG or WebP pages.
-Numbered pages with a shared title use that title (Star_01.png becomes
-Star.pdf). Plain page numbers use the folder name. If a folder and its subfolders
-contain images, each gets its own book using only the images at that level.
-Click a title to see its details.
-Unclear numbering, mixed formats, different long-edge sizes, unsupported
-files and existing output names can put a title on hold. The app cannot
-identify different comics by looking at the artwork. Review before export.
+Comic books
+- Each folder contributes only its own still images. Subfolders stay separate.
+  Number pages in order. Star_1.jpg, Star_2.png and Star_10.webp produce
+  Star.pdf. Plain page numbers use the folder name.
+- JPG/JPEG, PNG and static WebP can be mixed. Other supported single-image
+  inputs include GIF, BMP, TIFF and AVIF when decodable. Check unsupported
+  files, duplicate pages, versions or ambiguous titles before exporting.
+- Turn on Allow mixed sizes only after confirming different long edges are
+  intentional. Each page keeps its own dimensions. Transparent areas are white
+  in PDF. Ordinary JPEG images can pass through without re-encoding.
+- Extra smooth doubles each pixel dimension, uses more memory and makes
+  larger PDFs. Leave it off to retain original pixels. CBZ stores original
+  image files under sequential names.
+- Rename matching old books is off by default. It checks old folder-named
+  PDF/CBZ exports page by page before changing filenames only.
 
-To update matching older books, select the same source and export locations.
-Check "Rename matching old books" before previewing. Review the old and
-new filenames, then use the action button once. Only the filename changes.
-The contents, including any PDF metadata, stay as they were. If a page has
-changed, verification fails or a target exists, the old book stays in place.
+Animations & video
+- Animated GIF, WebP and APNG, including animations named .png, stay out of
+  books. Each becomes one MP4 of one cycle. No frame images are written.
+  The app checks the frame count and available per-frame delays.
+- WebM, MP4, MOV, MKV and other recognized videos can be converted.
+  New encodes use H.264, 8-bit 4:2:0 and CRF 17. Video transcodes are capped at 60 fps. Large video frames fit
+  within 3840 by 2160 or the portrait equivalent. Odd dimensions are padded
+  to even dimensions. Audio tracks are kept as compatible AAC or converted
+  to AAC, up to stereo per track. Subtitles and cover art are not exported.
+- Standard compatible MP4 files are kept in place or copied without encoding
+  to a separate destination. Compatible H.264 video can be reused while
+  changing the container or audio. Compatibility is estimated from stream
+  metadata. Device support varies, especially for HEVC and high resolutions.
+- MP4 files go beside the corresponding book and keep the source stem.
+  An incompatible MP4 converted in place gets an (H264) suffix. Conflicting
+  output names are skipped. Existing destinations are never replaced.
+- Existing books do not block video exports and the reverse is also true.
+  Check the details of any item on hold. Use a new output folder to create
+  another copy. A changed preview or failed timing check requires review.
 
-Existing means the target file is already present. Export all leaves it
-unchanged, even if the source images have changed. Use the same source
-and export locations to fill in missing books without replacing old ones.
-
-PDF keeps the page proportions and requests smooth zoom. Leave Extra smooth
-off for original pixel dimensions. Enable it only if your viewer shows blocky
-edges. It doubles width and height by interpolation, increasing file size,
-memory use and processing time. It cannot recover fine detail.
-CBZ keeps the original image data and numbers entries in reading order.
-
-The app works offline and never overwrites existing books. To compare
-versions choose a different export folder. Only use trusted image folders.
-See THIRD_PARTY.md for bundled software and license notices.
+Use trusted local folders. Drive roots and reparse points are excluded.
+Everything runs locally. Original images and videos stay untouched.
+This is an unsigned preview. See THIRD_PARTY.md for bundled software.

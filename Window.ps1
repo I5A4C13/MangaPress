@@ -19,6 +19,7 @@ function Get-BookFormat {
     return 'PDF'
 }
 function Get-ZoomLabel {
+    if(!$ui.BookMode.IsChecked){return 'One MP4 per animation or video. Compatible MP4 files keep their original data.'}
     if($ui.Cbz.IsChecked){return 'CBZ keeps the original image files.'}
     if($ui.ExtraSmooth.IsChecked){return 'Extra smooth: 2× width and height. Larger PDFs, more memory.'}
     return 'Smooth zoom is on. PDF images keep their original resolution.'
@@ -36,18 +37,26 @@ function Reset-Plan {
     $ui.Status.Text='Originals stay in place. Existing files are never overwritten.'
     $ui.CreateButton.Content='Export all'
     $ui.CreateButton.IsEnabled=$false
+    $ui.OneButton.IsEnabled=$false
+    $ui.BookOptions.IsEnabled=$ui.Pdf.IsEnabled=$ui.Cbz.IsEnabled=[bool]$ui.BookMode.IsChecked
+    $ui.VideoNote.Opacity=if($ui.VideoMode.IsChecked){1}else{0.55}
     $ui.ExtraSmooth.Visibility=if($ui.Pdf.IsChecked){'Visible'}else{'Collapsed'}
     $ui.ExportBox.IsEnabled=$ui.PickExport.IsEnabled=(!$ui.InPlace.IsChecked)
     $valid=$ui.SourceBox.Text.Trim() -and ($ui.InPlace.IsChecked -or $ui.ExportBox.Text.Trim())
-    $ui.PreviewButton.IsEnabled=[bool]$valid
+    $modes=$ui.BookMode.IsChecked -or $ui.VideoMode.IsChecked
+    $ui.PreviewButton.IsEnabled=($valid -and $modes)
+    if(!$modes){
+        Show-Notice 'Choose an output' 'Turn on Comic books, Animations & video, or both.'
+        return
+    }
     if($valid){
-        if($ui.RenameOld.IsChecked){
+        if($ui.BookMode.IsChecked -and $ui.RenameOld.IsChecked){
             Show-Notice 'Preview before renaming' 'Matching old books will be listed with their new names. No files change during preview.'
         }else{
             Show-Notice 'Ready to preview' (Get-ZoomLabel)
         }
     }else{
-        Show-Notice 'Choose your folders' (Get-ZoomLabel)
+        Show-Notice 'Choose a source folder to begin' 'Select an export folder or save beside originals. Preview files before exporting.'
     }
 }
 function Select-Location($target,$description){
@@ -59,6 +68,8 @@ function Select-Location($target,$description){
 }
 function Show-Book {
     $row=$ui.Books.SelectedItem
+    $ui.OneButton.IsEnabled=(!$state.worker -and [bool]$row.Record.token)
+    $ui.OneButton.Content=if($row.Record.rename_from){'Rename selected'}else{'Export selected'}
     if(!$row){return}
     $r=$row.Record
     $ui.FileName.Text=if($r.output){[IO.Path]::GetFileName($r.output)}else{$r.name}
@@ -71,7 +82,16 @@ function Show-Book {
     $ui.Warning.Visibility=if($row.Message){"Visible"}else{"Collapsed"}
     $ui.Details.Text=''
     $ui.PageList.Text=''
-    if($r.count){
+    if($r.kind -eq 'video'){
+        $ui.Details.Text=$r.detail
+        $ui.Location.Text="Source: "+$r.source+[Environment]::NewLine+"Output: "+$r.output
+        $ui.PageList.Text=switch($r.action){
+            'copy' {'Compatible MP4. No re-encoding.'}
+            'remux' {'Keep the H.264 video stream. Convert incompatible audio to AAC.'}
+            'convert' {'H.264 MP4 with original timing. Audio tracks are kept when present.'}
+            default {''}
+        }
+    }elseif($r.count){
         $ui.Details.Text="First: "+$r.pages[0]+"     Last: "+$r.pages[-1]+[Environment]::NewLine+"Source pixels: "+($r.sizes -join ', ')
         $n=0
         $ui.PageList.Text=($r.pages | ForEach-Object {$n++; "$n.    $_"}) -join [Environment]::NewLine
@@ -85,95 +105,131 @@ function Show-Records {
     $ui.Books.ItemsSource=$state.rows
     $ui.Books.SelectedIndex=0
 }
+function Update-Totals {
+    $ready=@($state.rows | Where-Object {$_.Record.token})
+    $video=@($ready | Where-Object {$_.Record.kind -eq 'video'}).Count
+    $rename=@($ready | Where-Object {$_.Record.rename_from}).Count
+    $books=$ready.Count-$video-$rename
+    $saved=@($state.rows | Where-Object {$_.Done}).Count
+    $kept=@($state.rows | Where-Object {$_.Record.existing}).Count
+    $held=$state.rows.Count-$ready.Count-$saved-$kept
+    $totals=@()
+    if($books){$totals+="$books $(Get-BookFormat)"}
+    if($video){$totals+="$video MP4"}
+    if($rename){$totals+="$rename to rename"}
+    if($saved){$totals+="$saved completed"}
+    if($kept){$totals+="$kept existing"}
+    if($held){$totals+="$held on hold"}
+    $ui.Summary.Text=($totals -join '    ·    ')
+    $ui.CreateButton.IsEnabled=($ready.Count -gt 0)
+    $verb=if($rename -and $ready.Count -eq $rename){'Rename all'}elseif($rename){'Export & rename'}else{'Export all'}
+    $ui.CreateButton.Content=if($ready.Count){"$verb ($($ready.Count))"}else{'Export all'}
+    $ui.Status.Text=if($rename){
+        "Export will rename $rename verified books. Existing targets stay untouched."
+    }elseif($ready.Count){
+        'Check a row for details. Export all includes only ready items.'
+    }elseif($held){'Select an item on hold to review the reason.'}
+    elseif($saved){'Export complete. Preview again to check for changes.'}
+    else{'All outputs already exist. No changes needed.'}
+}
 function Show-Plan($records){
     $state.rows=@(foreach($r in $records){
-        if(!$r.count -and !$r.issues.Count -and !$r.kept.Count){continue}
+        $video=$r.kind -eq 'video'
+        if(!$video -and !$r.count -and !$r.issues.Count -and !$r.kept.Count -and !$r.notes.Count){continue}
+        if(!$video -and !$r.count -and $r.kept.Count -and !$r.issues.Count){$r.existing=$true}
         $label=if($r.rename_from){'Rename'}elseif($r.token){'Ready'}elseif($r.existing){'Existing'}else{'On hold'}
-        $message=$r.issues -join [Environment]::NewLine
-        if($r.kept.Count){
-            $message+=([Environment]::NewLine+'Existing files kept: '+($r.kept -join ', ')).TrimEnd()
-        }
+        $message=@($r.issues)+@($r.notes)
+        if($r.kept.Count){$message+=('Existing books kept: '+($r.kept -join ', '))}
         $name=if($r.output){[IO.Path]::GetFileName($r.output)}else{$r.name}
-        [pscustomobject]@{Name=$name;Folder=$r.folder;Record=$r;Message=$message.Trim()
-            Caption="$label   ·   $($r.count) images"}
+        $extra=if($video -and $r.existing){'MP4   ·   Kept'}elseif($video){switch($r.action){
+            'copy' {'MP4   ·   No encoding'}
+            'remux' {'MP4   ·   Keep video'}
+            'convert' {'MP4   ·   Convert'}
+            default {'Video'}
+        }}elseif($r.count){"$(Get-BookFormat)   ·   $($r.count) pages"}else{'Folder'}
+        $tint=if($r.existing){'#66738A'}elseif(!$r.token){'#A34D06'}elseif($video){'#067663'}else{'#5144BD'}
+        [pscustomobject]@{Name=$name;Folder=$r.folder;Record=$r;Message=($message -join [Environment]::NewLine).Trim()
+            Caption="$label   ·   $extra";Tint=$tint;Done=$false}
     })
-    $count=$state.rows.Count
-    $ready=@($state.rows | Where-Object {$_.Record.token}).Count
-    $existing=@($state.rows | Where-Object {$_.Record.existing}).Count
-    $rename=@($state.rows | Where-Object {$_.Record.rename_from}).Count
-    $ui.Summary.Text="$($ready-$rename) new   ·   $rename to rename   ·   $existing existing   ·   $($count-$ready-$existing) on hold"
-    if(!$count){
-        Show-Notice 'No images found' 'Choose a folder with JPG, PNG or WebP images.'
+    if(!$state.rows.Count){
+        Show-Notice 'No matching files' 'Check your source folder and output options.'
         return
     }
     Show-Records
-    $ui.CreateButton.IsEnabled=($ready -gt 0)
-    $ui.CreateButton.Content=if($rename -and $ready -eq $rename){"Rename all ($ready)"}elseif($rename){"Export & rename ($ready)"}else{"Export all ($ready)"}
-    $ui.Status.Text=if($rename){
-        "$rename matching books will change names only. No file will be overwritten."
-    }elseif($ready){
-        Get-ZoomLabel
-    }elseif($existing -eq $count){'All output files already exist. No files will be changed.'}
-    else{'No titles are ready. Select a folder to see why.'}
+    Update-Totals
 }
 function Show-Saved($results){
+    $index=$ui.Books.SelectedIndex
     $done=@{}
     foreach($entry in $results){$done[$entry.token]=$entry}
-    $total=0
-    $renamed=0
     foreach($row in $state.rows){
-        if(!$row.Record.token){continue}
+        if(!$row.Record.token -or !$done.ContainsKey($row.Record.token)){continue}
         $entry=$done[$row.Record.token]
+        $row.Record.token=''
         if($entry.saved){
-            if($entry.renamed){
-                $row.Caption="Renamed   ·   $($row.Record.count) pages"
-                $renamed++
-            }else{
-                $row.Caption="Saved   ·   $($row.Record.count) pages"
-            }
-            $total++
+            $row.Done=$true
+            $row.Tint='#067663'
+            $row.Caption=if($entry.renamed){'Renamed'}elseif($entry.action -eq 'copy'){'Copied   ·   Original MP4'}elseif($entry.action){'Saved   ·   MP4'}else{"Saved   ·   $($row.Record.count) pages"}
         }else{
-            $row.Caption='Skipped'
+            $row.Tint='#A34D06'
+            $row.Caption='Skipped   ·   Review details'
             $row.Message=$entry.issue
         }
     }
     Show-Records
-    $ui.Summary.Text="$($total-$renamed) saved   ·   $renamed renamed   ·   $($state.rows.Count-$total) skipped"
-    $ui.Status.Text='Export finished. Preview again to check for changes.'
-    $ui.CreateButton.Content='Export all'
-    $ui.CreateButton.IsEnabled=$false
+    $ui.Books.SelectedIndex=$index
+    Update-Totals
 }
 function Set-Working($busy){
     $ui.Settings.IsEnabled=!$busy
+    $ui.PreviewButton.IsEnabled=!$busy
+    if($busy){$ui.OneButton.IsEnabled=$false}
     $ui.Progress.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $form.Cursor=if($busy){[Windows.Input.Cursors]::AppStarting}else{[Windows.Input.Cursors]::Arrow}
 }
-function Start-Reader([bool]$writing){
+function Start-Reader([bool]$writing,[bool]$single=$false){
     if($state.worker){return}
     $to=if($ui.InPlace.IsChecked){$ui.SourceBox.Text}else{$ui.ExportBox.Text}
     $params=@{Source=$ui.SourceBox.Text.Trim().Trim('"');OutputDir=$to.Trim().Trim('"');Format=(Get-BookFormat);Json=$true}
-    if($ui.RenameOld.IsChecked){$params.RenameOld=$true}
-    if($ui.Pdf.IsChecked -and $ui.ExtraSmooth.IsChecked){$params.ExtraSmooth=$true}
+    if($ui.BookMode.IsChecked -and $ui.RenameOld.IsChecked){$params.RenameOld=$true}
+    if($ui.VideoMode.IsChecked){$params.Videos=$true}
+    if(!$ui.BookMode.IsChecked){$params.VideoOnly=$true}
+    if($ui.MixedSizes.IsChecked){$params.MixedSizes=$true}
+    if($ui.BookMode.IsChecked -and $ui.Pdf.IsChecked -and $ui.ExtraSmooth.IsChecked){$params.ExtraSmooth=$true}
     if(!$params.Source -or !$params.OutputDir){return}
     if($writing){
         $params.BatchTokens=[string[]]@($state.rows | ForEach-Object {if($_.Record.token){$_.Record.token}})
+        if($single){
+            if(!$ui.Books.SelectedItem.Record.token){return}
+            $params.BatchTokens=[string[]]@($ui.Books.SelectedItem.Record.token)
+        }
         if(!$params.BatchTokens.Count){return}
         $params.Write=$true
-        $ui.Status.Text="Exporting $($params.BatchTokens.Count) titles. Please keep this window open."
+        $ui.Status.Text="Exporting $($params.BatchTokens.Count) items. Please keep this window open."
     }else{
         Reset-Plan
-        Show-Notice 'Checking images…' 'Preview only. No files will be created.'
+        Show-Notice 'Checking folders and media…' 'Preview only. No files will be created.'
     }
     $ui.CreateButton.IsEnabled=$false
     Set-Working $true
     $state.writing=$writing
+    $state.report=[hashtable]::Synchronized(@{Text=''})
+    $params.ProgressState=$state.report
     $state.worker=[PowerShell]::Create()
     $null=$state.worker.AddCommand((Join-Path $PSScriptRoot 'Reader.ps1')).AddParameters($params)
     $state.pending=$state.worker.BeginInvoke()
     $timer.Start()
 }
 function Receive-Reader {
-    if(!$state.worker -or !$state.pending.IsCompleted){return}
+    if(!$state.worker){return}
+    if(!$state.pending.IsCompleted){
+        if($state.report.Text){
+            $ui.Status.Text=$state.report.Text
+            $ui.Status.ToolTip=$state.report.Text
+        }
+        return
+    }
+    $ui.Status.ToolTip=$null
     $timer.Stop()
     try{
         $raw=$state.worker.EndInvoke($state.pending)
@@ -189,12 +245,38 @@ function Receive-Reader {
         $state.worker.Dispose()
         $state.worker=$null
         Set-Working $false
+        Show-Book
     }
+}
+foreach($field in @($ui.SourceBox,$ui.ExportBox)){
+    $field.Add_PreviewDragOver({
+        param($sender,$e)
+        if($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){
+            $e.Effects=[Windows.DragDropEffects]::Copy
+            $e.Handled=$true
+        }
+    })
+    $field.Add_PreviewDrop({
+        param($sender,$e)
+        if(!$e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){return}
+        $e.Handled=$true
+        $paths=$e.Data.GetData([Windows.DataFormats]::FileDrop)
+        if($paths.Count -eq 1 -and [IO.Directory]::Exists($paths[0])){
+            $sender.Text=$paths[0]
+            $sender.CaretIndex=$sender.Text.Length
+        }else{
+            $ui.Status.Text='Drop one folder at a time.'
+        }
+    })
 }
 $timer.Add_Tick({Receive-Reader})
 $ui.PickSource.Add_Click({Select-Location $ui.SourceBox 'Choose the source folder'})
 $ui.PickExport.Add_Click({Select-Location $ui.ExportBox 'Choose the export folder'})
-$ui.InPlace.Add_Click({Reset-Plan})
+foreach($control in @($ui.InPlace,$ui.MixedSizes,$ui.BookMode,$ui.VideoMode)){
+    $control.Add_Checked({Reset-Plan})
+    $control.Add_Unchecked({Reset-Plan})
+}
+$ui.OneButton.Add_Click({Start-Reader $true $true})
 $ui.RenameOld.Add_Checked({Reset-Plan})
 $ui.RenameOld.Add_Unchecked({Reset-Plan})
 $ui.SourceBox.Add_TextChanged({Reset-Plan})

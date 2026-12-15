@@ -3,6 +3,9 @@ import gc, json, argparse, hashlib, os, re, stat, sys, zipfile
 from pathlib import Path
 from io import BytesIO
 
+# Isolated Windows Python does not add the script directory to sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media
 from PIL import Image, ImageOps
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.utils import ImageReader
@@ -22,16 +25,6 @@ def check(path):
 
 def key(p):
     return tuple(int(s) if i%2 else s.casefold() for i,s in enumerate(re.split('([0-9]+)',p.name)))
-
-def inspect(p):
-    with Image.open(p) as im:
-        if im.format != {'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG','.webp':'WEBP'}[p.suffix.lower()]:
-            raise ValueError('File extension does not match the image format.')
-        if getattr(im,'n_frames',1)!=1 or im.mode.startswith('I'):
-            raise ValueError('Multi-frame or high bit-depth image.')
-        size = im.size
-        im.verify()
-        return size
 
 def page_rgb(original):
     rgb = ImageOps.exif_transpose(original)
@@ -197,22 +190,100 @@ def matches_legacy(path, files):
 
 
 
+def video_row(src, info):
+    folder = src.parent
+    dst = out / folder.relative_to(root) / (src.stem + ".mp4")
+    st = src.stat()
+    stamp = [st.st_size, st.st_mtime_ns, st.st_ino]
+    row = dict(kind="video", source=str(src), name=src.name, folder=str(folder),
+               relative=str(folder.relative_to(root)), output=str(dst), count=0,
+               kept=[], pages=[], sizes=[], existing=False, rename_from="", token="",
+               action="", issues=[], stamp=stamp, detail="")
+    try:
+        if not info:
+            info = media.probe(src)
+        action = media.action_for(src, info)
+        row.update(info=info, action=action, detail=media.describe(info))
+        if action == "convert" and media.needs_fit(info):
+            row["detail"] += "   ·   Fit within 4K for mobile playback"
+        if src == dst and action != "copy":
+            dst = dst.with_name(src.stem + " (H264).mp4")
+            row["output"] = str(dst)
+        check(dst)
+        if dst.exists():
+            row["existing"] = dst.is_file()
+            row["issues"].append("Already compatible. Kept in place." if dst == src else
+                                 "Target already exists. No file will be replaced.")
+        else:
+            if action != "copy":
+                media.tool("ffmpeg")
+            row["token"] = hashlib.sha256(repr((str(src), str(dst), stamp, action)).encode()).hexdigest()[:12]
+    except Exception as exc:
+        row["issues"].append(str(exc))
+    return row
+
+
+def progress(message):
+    if args.progress and args.json:
+        print("@" + json.dumps(message, ensure_ascii=True), flush=True)
+
+
 def scan(folder):
     check(folder)
-    # Each folder is a separate book. Only its direct files belong to this page list.
-    dirs, files, unknown, kept = [], [], [], []
+    progress("Checking " + folder.name)
+    dirs, files, unknown, kept, videos, notes = [], [], [], [], [], []
+    sizes, manifest = set(), []
     for p in sorted(folder.iterdir(), key=key):
+        ext = p.suffix.lower()
         if p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            unknown.append(p.name+' (link)')
+            notes.append(p.name + " (link skipped)")
         elif p.is_dir():
             dirs.append(p)
-        elif p.suffix.lower() in ('.pdf', '.cbz'):
+        elif ext in (".pdf", ".cbz"):
             kept.append(p.name)
-        elif p.suffix.lower() in ('.jpg','.jpeg','.png','.webp'):
-            files.append(p)
+        elif ext in (".txt", ".md", ".nfo", ".ini", ".db", ".json", ".xml", ".url", ".part"):
+            notes.append(p.name + " (non-media)")
         else:
-            unknown.append(p.name)
-    issues, sizes, manifest = [], set(), []
+            try:
+                kind, data = media.classify(p)
+                if kind == "video":
+                    if args.videos:
+                        videos.append(video_row(p, data))
+                    else:
+                        notes.append(p.name + " (MP4 export off)")
+                elif not args.video_only:
+                    st = p.stat()
+                    files.append(p)
+                    sizes.add(data)
+                    manifest.append((p.name, st.st_size, st.st_mtime_ns, st.st_ino))
+            except Exception as exc:
+                unknown.append(f"{p.name} ({exc})")
+    if not args.video_only:
+        yield book_row(folder, files, sizes, manifest, unknown, kept, notes)
+    elif unknown or notes:
+        yield dict(kind="notice", folder=str(folder), name=folder.name, count=0, output="",
+                   token="", issues=unknown+notes, existing=False, kept=[], rename_from="")
+    targets = {}
+    for row in videos:
+        targets.setdefault(Path(row["output"]), []).append(row)
+    for row in videos:
+        group = targets[Path(row["output"])]
+        # In-place re-scans find both a source and its completed MP4.
+        # Keep the source-to-target record, without counting that MP4 again.
+        if (row["existing"] and Path(row["source"]) == Path(row["output"])
+                and any(other is not row and other["existing"]
+                        and Path(other["source"]) != Path(row["output"]) for other in group)):
+            continue
+        if len(group) > 1 and not row["existing"]:
+            row["issues"].append("Same MP4 name requested by " + ", ".join(x["name"] for x in group))
+            row["token"] = ""
+        yield row
+    for d in dirs:
+        yield from scan(d)
+
+
+def book_row(folder, files, sizes, manifest, unknown, kept, notes):
+    issues = []
     token, rename_from = '', ''
     existing = False
     title = book_title(files, folder.name, issues)
@@ -220,17 +291,11 @@ def scan(folder):
     dst = legacy.with_name(title+'.'+args.format)
     if files:
         check(dst)
-        for p in files:
-            st = p.stat()
-            manifest.append((p.name,st.st_size,st.st_mtime_ns))
-            try:
-                sizes.add(inspect(p))
-            except Exception as e:
-                issues.append(f'{p.name}: {e}')
-        if len({p.suffix.lower().replace(".jpeg",".jpg") for p in files})>1:
-            issues.append('Mixed image formats. Check for multiple versions.')
-        if len({max(s) for s in sizes})>1:
-            issues.append('Different long-edge sizes. Check for multiple versions.')
+        if len({max(s) for s in sizes}) > 1:
+            if args.mixed_sizes:
+                notes.append("Different page sizes. Review the order and editions.")
+            else:
+                issues.append("Different long edges. Check editions before enabling mixed sizes.")
         if dst.exists():
             existing = dst.is_file()
             issues.append('This file already exists and will be kept unchanged.' if existing
@@ -254,15 +319,14 @@ def scan(folder):
                 except Exception:
                     issues.append(f'Kept {legacy.name}. Could not verify this book.')
     if files and not issues:
-        identity = (str(folder),str(dst),manifest,args.extra_smooth,args.rename_old)
+        identity = (str(folder),str(dst),manifest,args.extra_smooth,args.rename_old,args.mixed_sizes)
         token = hashlib.sha256(repr(identity).encode()).hexdigest()[:12]
-    yield dict(name=folder.name, folder=str(folder), relative=str(folder.relative_to(root)),
+    return dict(kind="book",notes=notes,name=folder.name, folder=str(folder), relative=str(folder.relative_to(root)),
                output=str(dst) if files else '', pages=[p.name for p in files],
                count=len(files), sizes=[f'{w} x {h}' for w,h in sorted(sizes)],
                kept=[n for n in kept if str(folder/n) != rename_from], issues=issues,
                existing=existing, rename_from=rename_from, token=token)
-    for d in dirs:
-        yield from scan(d)
+
 
 def run():
     global root,out
@@ -281,6 +345,8 @@ def run():
         raise ValueError('The export path must be a folder.')
     if root!=out and out.is_relative_to(root):
         raise ValueError('Select a folder outside the source or save next to the images.')
+    if args.video_only:
+        args.videos=True
     records=list(scan(root))
     if args.batch:
         if args.write is not None or not args.json:
@@ -292,12 +358,13 @@ def run():
             raise ValueError('Invalid preview. Preview the folders again.')
         ready={r['token']:r for r in records if r['token']}
         results=[]
-        for token in tokens:
+        for number, token in enumerate(tokens, 1):
             row=ready.get(token)
             if row is None:
                 results.append(dict(token=token,issue='Files or destination changed. Preview again.'))
                 continue
             try:
+                progress(f"{number} of {len(tokens)}   ·   {Path(row['output']).name}")
                 results.append(dict(token=token, **save(row)))
             except Exception as e:
                 results.append(dict(token=token,issue=str(e)))
@@ -314,6 +381,8 @@ def run():
 
 def save(r):
     check(Path(r['folder']))
+    if r["kind"] == "video":
+        return media.save_video(r, check)
     for name in r['pages']:
         check(Path(r['folder']) / name)
     pages=[Path(r['folder']) / name for name in r['pages']]
@@ -350,12 +419,17 @@ def save(r):
 
 def display(result):
     if 'saved' in result:
-        print('Renamed' if result.get('renamed') else 'Saved',result['saved'],result['count'],'pages')
+        print('Renamed' if result.get('renamed') else 'Saved',result['saved'],
+              result.get('action') or f"{result['count']} pages")
         return
     if args.format == 'pdf':
         print('PDF zoom:', 'Extra smooth (2x, larger files)' if args.extra_smooth else 'Smooth (original pixels)')
     for r in result['folders']:
         print('\nFolder:',r['folder'])
+        if r["kind"] == "video":
+            print("Media:",r["name"],r["detail"],r["action"],"->",r["output"])
+        for note in r.get("notes", []):
+            print("Note:", note)
         for name in r['kept']:
             print('Existing file preserved:',name)
         if r['count']:
@@ -379,6 +453,10 @@ if __name__=='__main__':
     parser.add_argument('--write')
     parser.add_argument('--extra-smooth',action='store_true')
     parser.add_argument('--rename-old',action='store_true')
+    parser.add_argument('--videos',action='store_true')
+    parser.add_argument('--video-only',action='store_true')
+    parser.add_argument('--progress',action='store_true')
+    parser.add_argument('--mixed-sizes',action='store_true')
     parser.add_argument('--batch',action='store_true')
     parser.add_argument('--json',action='store_true')
     args=parser.parse_args()

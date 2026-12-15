@@ -9,9 +9,13 @@ import shutil
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-VERSION = "1.2.1"
-APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py",
+VERSION = "2.0.0-preview.2"
+APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py", "media.py",
        "README.txt", "THIRD_PARTY.md")
+FFMPEG = (
+    "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+)
 PYTHON = (
     "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
     "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
@@ -40,7 +44,13 @@ def unpack(artifact, target):
     if not cached.exists():
         cached.write_bytes(data)
     with ZipFile(BytesIO(data)) as archive:
-        archive.extractall(target)
+        if artifact == FFMPEG:
+            target.mkdir(exist_ok=True, parents=True)
+            for entry in ("bin/ffmpeg.exe", "bin/ffprobe.exe", "LICENSE", "README.txt"):
+                member = "ffmpeg-9.1-essentials_build/" + entry
+                (target / Path(entry).name).write_bytes(archive.read(member))
+        else:
+            archive.extractall(target)
 
 def build():
     (DIST / "cache").mkdir(parents=True, exist_ok=True)
@@ -49,6 +59,7 @@ def build():
         app = Path(temp) / "MangaPress"
         runtime = app / "runtime"
         unpack(PYTHON, runtime)
+        unpack(FFMPEG, runtime / "tools")
         for wheel in WHEELS:
             unpack(wheel, runtime / "packages")
         (runtime / "python314._pth").write_bytes(b"python314.zip\n.\npackages\n")
