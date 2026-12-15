@@ -1,9 +1,9 @@
-# MangaPress 2.0 Preview
+# MangaPress 2.0
 
 Make reading copies and phone-friendly videos from a local comic collection.
-**[Download the Windows x64 preview](https://github.com/I5A4C13/MangaPress/releases/download/v2.0.0-preview.2/MangaPress-2.0.0-preview.2-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
+**[Download MangaPress 2.0 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v2.0.0/MangaPress-2.0.0-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
 
-Preview 2 includes FFmpeg and FFprobe. The source archives require a development environment.
+The portable build includes FFmpeg and FFprobe. The source archives require a development environment.
 
 ![MangaPress with book and video export controls](screenshot.png)
 
@@ -59,7 +59,7 @@ Preview 2 includes FFmpeg and FFprobe. The source archives require a development
 
 Use trusted local folders. Drive roots and reparse points are excluded.
 Everything runs locally. Original images and videos stay untouched.
-This is an unsigned preview. See THIRD_PARTY.md for bundled software.
+This release is unsigned. See THIRD_PARTY.md for bundled software.
 
 ## Run from source
 

@@ -9,7 +9,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-VERSION = "2.0.0-preview.2"
+VERSION = "2.0.0"
 APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py", "media.py",
        "README.txt", "THIRD_PARTY.md")
 FFMPEG = (

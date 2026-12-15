@@ -1,4 +1,4 @@
-MangaPress 2.0 Preview 2  |  Comic & Media Converter for Windows x64
+MangaPress 2.0  |  Comic & Media Converter for Windows x64
 
 Getting started
 1. Extract the entire archive to a new folder and run MangaPress.cmd.
@@ -49,4 +49,4 @@ Animations & video
 
 Use trusted local folders. Drive roots and reparse points are excluded.
 Everything runs locally. Original images and videos stay untouched.
-This is an unsigned preview. See THIRD_PARTY.md for bundled software.
+This release is unsigned. See THIRD_PARTY.md for bundled software.

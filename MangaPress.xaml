@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="MangaPress 2.0 Preview  ·  Comic &amp; Media Converter" Width="980" Height="810" MinHeight="620" MinWidth="880" WindowStartupLocation="CenterScreen"
+ Title="MangaPress 2.0  ·  Comic &amp; Media Converter" Width="980" Height="810" MinHeight="620" MinWidth="880" WindowStartupLocation="CenterScreen"
  Background="#F4F5FA" Foreground="#162439" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
  <Window.Resources>
   <Style x:Key="ModeSwitch" TargetType="CheckBox">
@@ -59,7 +59,7 @@
  </Window.Resources>
  <Grid Background="#F4F5FA"><Grid Margin="26,18,26,20">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TextBlock Text="2.0   /   PREVIEW 2" FontWeight="SemiBold" Foreground="#6257C1" FontSize="12" HorizontalAlignment="Right" Margin="0,14,2,0"/>
+  <TextBlock Text="WINDOWS   /   x64" FontWeight="SemiBold" Foreground="#6257C1" FontSize="12" HorizontalAlignment="Right" Margin="0,14,2,0"/>
   <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
    <Border Width="44" Height="44" CornerRadius="10" Background="#5042C7" Margin="0,0,13,0">
     <Canvas Width="26" Height="24">
@@ -67,7 +67,7 @@
      <Path Fill="#5042C7" Data="M2,4 L9,6 9,12 2,10 Z M17,7 L24,11 17,16 Z M2,12 L9,14 9,16 2,14 Z"/>
     </Canvas>
    </Border>
-   <TextBlock FontWeight="Bold" FontSize="26" VerticalAlignment="Center" Text="MangaPress"/>
+   <TextBlock FontWeight="Bold" FontSize="26" VerticalAlignment="Center" Text="MangaPress 2.0"/>
    <Border Width="1" Height="22" Margin="16,0" Background="#C8D0DB"/>
    <TextBlock VerticalAlignment="Center" Foreground="#576982" Text="Comic &amp; Media Converter"/>
   </StackPanel>

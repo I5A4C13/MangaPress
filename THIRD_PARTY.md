@@ -18,7 +18,7 @@ the Python archive and the four wheel downloads before extraction.
 
 ## FFmpeg tools
 
-This preview includes the unmodified ffmpeg.exe and ffprobe.exe from
+This release includes the unmodified ffmpeg.exe and ffprobe.exe from
 [Gyan's FFmpeg 9.1 Windows essentials build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
 MangaPress launches them as separate programs. See `runtime/tools/LICENSE`
 for the GPL v3 license and `runtime/tools/README.txt` for the build
