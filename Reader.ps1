@@ -1,7 +1,7 @@
 ﻿param(
  [Parameter(Mandatory=$true)][string]$Source,
  [Parameter(Mandatory=$true)][string]$OutputDir,
- [ValidateSet('pdf','cbz')][string]$Format='pdf',
+ [ValidateSet('pdf','cbz','mp4')][string]$Format='pdf',
  [switch]$Write, [switch]$ExtraSmooth, [switch]$RenameOld,
  [switch]$Videos, [switch]$VideoOnly, [switch]$MixedSizes,
  [string]$Group, [switch]$Json, [string[]]$BatchTokens, [hashtable]$ProgressState
@@ -32,7 +32,7 @@ $arguments=@('-B','-X','utf8',(Join-Path $PSScriptRoot 'reader.py'),$Source,$Out
 function Read-ReaderLine {
  process {
     if($null -ne $ProgressState -and $_.StartsWith('@')){
-        $ProgressState.Text=ConvertFrom-Json -InputObject $_.Substring(1)
+        $ProgressState.Latest=ConvertFrom-Json -InputObject $_.Substring(1)
     }else{$_}
  }
 }

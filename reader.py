@@ -6,6 +6,7 @@ from io import BytesIO
 # Isolated Windows Python does not add the script directory to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import media
+import timing
 from PIL import Image, ImageOps
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.utils import ImageReader
@@ -60,15 +61,23 @@ def draw_page(canvas, path, extra_smooth):
         canvas.showPage()
         return pixels
 
-def make_pdf(pages, extra_smooth=False, title=None):
+def make_pdf(pages, extra_smooth=False, title=None, report=None):
     buf = BytesIO()
     canvas = Canvas(buf, pageCompression=1)
     canvas.setTitle(title or pages[0].parent.name)
-    sizes = [draw_page(canvas, p, extra_smooth) for p in pages]
+    sizes = []
+    for i, p in enumerate(pages, 1):
+        if report:
+            report(.85 * (i - 1) / len(pages), f"Page {i} of {len(pages)}")
+        sizes.append(draw_page(canvas, p, extra_smooth))
+    if report:
+        report(.85, "Assembling PDF")
     canvas.save()
     del canvas
     # ReportLab omits /Interpolate. Set it on the image itself, leaving
     # compressed image streams untouched. Reuse the buffer for the final PDF.
+    if report:
+        report(.91, "Checking PDF")
     doc = PdfReader(buf)
     writer = PdfWriter()
     writer.clone_document_from_reader(doc)
@@ -84,11 +93,15 @@ def make_pdf(pages, extra_smooth=False, title=None):
     writer.write(buf)
     return buf.getvalue()
 
-def make_cbz(pages):
+def make_cbz(pages, report=None):
     buf=BytesIO()
     with zipfile.ZipFile(buf,'w') as z:
         for i,p in enumerate(pages,1):
+            if report:
+                report(.80 * (i - 1) / len(pages), f"Page {i} of {len(pages)}")
             z.write(p,f'{i:06d}{p.suffix}')
+    if report:
+        report(.8, "Checking CBZ")
     with zipfile.ZipFile(buf) as z:
         if z.testzip() or len(z.namelist())!=len(pages):
             raise ValueError('CBZ verification failed.')
@@ -102,7 +115,8 @@ def book_title(files, folder_name, issues):
     if len(files) == 1:
         # A standalone page has no shared pattern to establish a title.
         return folder_name
-    ambiguous = 'Mixed titles, versions or unclear page numbers.'
+    ambiguous = ('Unclear page groups. Separate sets need distinct names and the same '
+                 'page numbers, with at least two pages per set. Check for missing or extra pages.')
     if len({len(row) for row in parts}) != 1:
         issues.append(ambiguous)
         return folder_name
@@ -111,8 +125,13 @@ def book_title(files, folder_name, issues):
         issues.append(ambiguous)
         return folder_name
     i = varying[0]
-    if len({int(row[i]) for row in parts}) != len(files):
-        issues.append('Duplicate page numbers.')
+    seen = {}
+    for path, fields in zip(files, parts):
+        number = int(fields[i])
+        if number not in seen:
+            seen[number] = path.name
+            continue
+        issues.append(f'Duplicate page {number}: {seen[number]} and {path.name}.')
         return folder_name
     left = ''.join(parts[0][:i]).rstrip()
     right = ''.join(parts[0][i+1:]).lstrip()
@@ -228,11 +247,42 @@ def progress(message):
         print("@" + json.dumps(message, ensure_ascii=True), flush=True)
 
 
+def page_groups(files):
+    """Separate parallel numbered editions only with independent, matching sequences."""
+    whole = [files]
+    if len(files) < 4:
+        return whole
+    series = {}
+    for path in files:
+        match = re.fullmatch(r"(.+?)([0-9]+)", path.stem)
+        if not match or not any(ch.isalpha() for ch in match[1]):
+            return whole
+        pages, numbers = series.setdefault(match[1], ([], []))
+        pages.append(path)
+        numbers.append(int(match[2]))
+    if len(series) < 2:
+        return whole
+    reference = next(iter(series.values()))[1]
+    if len(reference) < 2 or len(reference) != len(set(reference)):
+        return whole
+    titles = set()
+    for pages, numbers in series.values():
+        if numbers != reference:
+            return whole
+        issues = []
+        # Use an empty fallback so unnamed groups never share a folder target.
+        title = book_title(pages, "", issues)
+        if issues or not title or title.casefold() in titles:
+            return whole
+        titles.add(title.casefold())
+    return [pages for pages, _ in series.values()]
+
+
 def scan(folder):
     check(folder)
     progress("Checking " + folder.name)
     dirs, files, unknown, kept, videos, notes = [], [], [], [], [], []
-    sizes, manifest = set(), []
+    dimensions, stamps = {}, {}
     for p in sorted(folder.iterdir(), key=key):
         ext = p.suffix.lower()
         if p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -241,6 +291,8 @@ def scan(folder):
             dirs.append(p)
         elif ext in (".pdf", ".cbz"):
             kept.append(p.name)
+        elif ext in (".zip", ".7z", ".rar"):
+            notes.append(p.name + " (archive, not opened)")
         elif ext in (".txt", ".md", ".nfo", ".ini", ".db", ".json", ".xml", ".url", ".part"):
             notes.append(p.name + " (non-media)")
         else:
@@ -249,20 +301,29 @@ def scan(folder):
                 if kind == "video":
                     if args.videos:
                         videos.append(video_row(p, data))
-                    else:
-                        notes.append(p.name + " (MP4 export off)")
                 elif not args.video_only:
                     st = p.stat()
                     files.append(p)
-                    sizes.add(data)
-                    manifest.append((p.name, st.st_size, st.st_mtime_ns, st.st_ino))
+                    dimensions[p] = data
+                    stamps[p] = (p.name, st.st_size, st.st_mtime_ns, st.st_ino)
             except Exception as exc:
                 unknown.append(f"{p.name} ({exc})")
     if not args.video_only:
-        yield book_row(folder, files, sizes, manifest, unknown, kept, notes)
+        groups = page_groups(files)
+        separate = len(groups) > 1
+        for pages in groups:
+            sizes = {dimensions[p] for p in pages}
+            manifest = [stamps[p] for p in pages]
+            messages = notes.copy()
+            if separate:
+                messages.append(f"{len(groups)} named sets share the same page numbers. Each set is a separate book.")
+            row = book_row(folder, pages, sizes, manifest, unknown, kept, messages, separate)
+            row.update(pixels=sum(dimensions[p][0] * dimensions[p][1] for p in pages),
+                       bytes=sum(stamps[p][1] for p in pages))
+            yield row
     elif unknown or notes:
         yield dict(kind="notice", folder=str(folder), name=folder.name, count=0, output="",
-                   token="", issues=unknown+notes, existing=False, kept=[], rename_from="")
+                   token="", issues=unknown, notes=notes, existing=False, kept=[], rename_from="")
     targets = {}
     for row in videos:
         targets.setdefault(Path(row["output"]), []).append(row)
@@ -282,7 +343,7 @@ def scan(folder):
         yield from scan(d)
 
 
-def book_row(folder, files, sizes, manifest, unknown, kept, notes):
+def book_row(folder, files, sizes, manifest, unknown, kept, notes, separate):
     issues = []
     token, rename_from = '', ''
     existing = False
@@ -302,7 +363,8 @@ def book_row(folder, files, sizes, manifest, unknown, kept, notes):
                           else 'A folder already uses this output name.')
     if unknown:
         issues.append('Unsupported or unrecognized files: '+', '.join(unknown))
-    if files and not issues and legacy != dst:
+    # A folder-named book cannot identify one edition among parallel sets.
+    if files and not separate and not issues and legacy != dst:
         check(legacy)
         if legacy.is_file():
             if not args.rename_old:
@@ -345,9 +407,14 @@ def run():
         raise ValueError('The export path must be a folder.')
     if root!=out and out.is_relative_to(root):
         raise ValueError('Select a folder outside the source or save next to the images.')
+    if args.format == "mp4":
+        args.video_only = True
     if args.video_only:
         args.videos=True
     records=list(scan(root))
+    for row in records:
+        if row["token"]:
+            row["category"], row["estimate"] = timing.predict(row, args.extra_smooth)
     if args.batch:
         if args.write is not None or not args.json:
             raise ValueError('Batch export requires a preview from MangaPress.')
@@ -357,20 +424,26 @@ def run():
         ) or len(set(tokens))!=len(tokens):
             raise ValueError('Invalid preview. Preview the folders again.')
         ready={r['token']:r for r in records if r['token']}
+        batch = timing.Batch([ready.get(t) for t in tokens], progress) if args.progress else None
         results=[]
         for number, token in enumerate(tokens, 1):
             row=ready.get(token)
             if row is None:
                 results.append(dict(token=token,issue='Files or destination changed. Preview again.'))
                 continue
+            if batch:
+                batch.start(number, row)
+            success = False
             try:
-                progress(f"{number} of {len(tokens)}   ·   {Path(row['output']).name}")
-                results.append(dict(token=token, **save(row)))
+                results.append(dict(token=token, **save(row, batch.update if batch else None)))
+                success = True
             except Exception as e:
                 results.append(dict(token=token,issue=str(e)))
             finally:
                 # Release cyclic PDF object graphs before the next book.
                 gc.collect()
+                if batch:
+                    batch.finish(success)
         return dict(results=results)
     if args.write is None:
         return dict(folders=records)
@@ -379,10 +452,10 @@ def run():
         raise ValueError('The selection changed or is no longer available. Preview again.')
     return save(selected[0])
 
-def save(r):
+def save(r, report=None):
     check(Path(r['folder']))
     if r["kind"] == "video":
-        return media.save_video(r, check)
+        return media.save_video(r, check, report)
     for name in r['pages']:
         check(Path(r['folder']) / name)
     pages=[Path(r['folder']) / name for name in r['pages']]
@@ -395,7 +468,7 @@ def save(r):
             raise ValueError('Invalid rename request.')
         os.rename(old,dst)  # Windows refuses to overwrite an existing destination.
         return dict(saved=str(dst),count=len(pages),renamed=True)
-    data=make_pdf(pages, args.extra_smooth, dst.stem) if args.format=='pdf' else make_cbz(pages)
+    data=make_pdf(pages, args.extra_smooth, dst.stem, report) if args.format=='pdf' else make_cbz(pages, report)
     check(dst)
     dst.parent.mkdir(parents=True,exist_ok=True)
     # On Windows rename refuses to replace a destination file. Avoid exposing
@@ -407,6 +480,8 @@ def save(r):
         with tempfile.NamedTemporaryFile(dir=dst.parent, prefix='.mangapress-',
                                          suffix='.part', delete=False) as f:
             tmp = Path(f.name)
+            if report:
+                report(.97, "Saving book")
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
@@ -422,7 +497,7 @@ def display(result):
         print('Renamed' if result.get('renamed') else 'Saved',result['saved'],
               result.get('action') or f"{result['count']} pages")
         return
-    if args.format == 'pdf':
+    if args.format == 'pdf' and not args.video_only:
         print('PDF zoom:', 'Extra smooth (2x, larger files)' if args.extra_smooth else 'Smooth (original pixels)')
     for r in result['folders']:
         print('\nFolder:',r['folder'])
@@ -449,7 +524,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('source')
     parser.add_argument('output')
-    parser.add_argument('format',choices=['pdf','cbz'])
+    parser.add_argument('format',choices=['pdf','cbz','mp4'])
     parser.add_argument('--write')
     parser.add_argument('--extra-smooth',action='store_true')
     parser.add_argument('--rename-old',action='store_true')

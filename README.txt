@@ -1,20 +1,34 @@
-MangaPress 2.0  |  Comic & Media Converter for Windows x64
+MangaPress 2.1  |  Comic & Media Converter for Windows x64
 
 Getting started
 1. Extract the entire archive to a new folder and run MangaPress.cmd.
    Keep the runtime folder intact. No system installation is required.
 2. Drag a folder into Source folder or click Browse. Pick an export folder
    outside the source, or enable Save beside originals.
-3. Switch on Comic books, Animations & video, or both. Preview files is
+3. Choose PDF only, MP4 only or PDF + MP4. For CBZ, select a book mode
+   and change Book format. MP4 only skips still pages and ignores all
+   book settings, including renaming. Preview files is
    read-only. Select a row for the filenames, order and destination.
 4. Use Export selected for a sample. Verify playback on your phone before
    using Export all. Only ready items in this preview are included.
    When you change a folder or option, preview again.
+5. Preview estimates the time for all ready items. Export selected recalculates
+   it for just that item. The bar tracks weighted work across pages, animation
+   frames, video timestamps and copies. Elapsed, estimated total and remaining
+   time use hours, minutes and seconds. Estimates adjust to processing speed.
+   Checking folders has no known total. Clips without duration may only show
+   encoded time until verification. A finished batch may include skipped items.
 
 Comic books
 - Each folder contributes only its own still images. Subfolders stay separate.
   Number pages in order. Star_1.jpg, Star_2.png and Star_10.webp produce
   Star.pdf. Plain page numbers use the folder name.
+- Parallel editions in a single folder are listed separately when each has a
+  distinct name and the same set of two or more trailing page numbers.
+  For example, Star01, Star02, StarC01 and StarC02 make Star and StarC.
+  Each existing destination is skipped independently. Folder-based legacy
+  rename is disabled for these sets. Archives are listed but never opened.
+  Use Next on hold to review unclear groups, duplicate pages or errors.
 - JPG/JPEG, PNG and static WebP can be mixed. Other supported single-image
   inputs include GIF, BMP, TIFF and AVIF when decodable. Check unsupported
   files, duplicate pages, versions or ambiguous titles before exporting.

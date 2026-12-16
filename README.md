@@ -1,7 +1,7 @@
-# MangaPress 2.0
+# MangaPress 2.1
 
 Make reading copies and phone-friendly videos from a local comic collection.
-**[Download MangaPress 2.0 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v2.0.0/MangaPress-2.0.0-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
+**[Download MangaPress 2.1 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v2.1.0/MangaPress-2.1.0-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
 
 The portable build includes FFmpeg and FFprobe. The source archives require a development environment.
 
@@ -13,17 +13,31 @@ The portable build includes FFmpeg and FFprobe. The source archives require a de
    Keep the runtime folder intact. No system installation is required.
 2. Drag a folder into Source folder or click Browse. Pick an export folder
    outside the source, or enable Save beside originals.
-3. Switch on Comic books, Animations & video, or both. Preview files is
+3. Choose PDF only, MP4 only or PDF + MP4. For CBZ, select a book mode
+   and change Book format. MP4 only skips still pages and ignores all
+   book settings, including renaming. Preview files is
    read-only. Select a row for the filenames, order and destination.
 4. Use Export selected for a sample. Verify playback on your phone before
    using Export all. Only ready items in this preview are included.
    When you change a folder or option, preview again.
+5. Preview estimates the time for all ready items. Export selected recalculates
+   it for just that item. The bar tracks weighted work across pages, animation
+   frames, video timestamps and copies. Elapsed, estimated total and remaining
+   time use hours, minutes and seconds. Estimates adjust to processing speed.
+   Checking folders has no known total. Clips without duration may only show
+   encoded time until verification. A finished batch may include skipped items.
 
 ## Comic books
 
 - Each folder contributes only its own still images. Subfolders stay separate.
   Number pages in order. Star_1.jpg, Star_2.png and Star_10.webp produce
   Star.pdf. Plain page numbers use the folder name.
+- Parallel editions in a single folder are listed separately when each has a
+  distinct name and the same set of two or more trailing page numbers.
+  For example, Star01, Star02, StarC01 and StarC02 make Star and StarC.
+  Each existing destination is skipped independently. Folder-based legacy
+  rename is disabled for these sets. Archives are listed but never opened.
+  Use Next on hold to review unclear groups, duplicate pages or errors.
 - JPG/JPEG, PNG and static WebP can be mixed. Other supported single-image
   inputs include GIF, BMP, TIFF and AVIF when decodable. Check unsupported
   files, duplicate pages, versions or ambiguous titles before exporting.
@@ -70,7 +84,7 @@ Tests use synthetic files. Run `python build.py` to build a standalone ZIP
 and a SHA-256 checksum in `dist`. The build verifies all downloads before use.
 
 The default command line previews books only. Add `-Videos` to include media,
-or `-VideoOnly` for MP4 only. To export a single item, repeat the same preview
+or `-Format MP4` for MP4 only. To export a single item, repeat the same preview
 command with `-Write -Group` and the identifier from its Ready line.
 
 ```powershell

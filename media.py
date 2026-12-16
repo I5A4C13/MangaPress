@@ -1,7 +1,6 @@
 """Inspect local files and make one offline, iPhone-oriented MP4 per source."""
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -120,7 +119,41 @@ def describe(info):
     return "   ·   ".join(detail)
 
 
-def transcode(src, tmp, info, action):
+def encode_with_progress(opts, info, action, report):
+    # FFmpeg writes only key/value statistics to stdout. Merge its error log
+    # into the same pipe so a full stderr buffer can never stall encoding.
+    cmd = [tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostats",
+           "-stats_period", "0.2", "-progress", "pipe:1", *opts]
+    frames, seconds = info.get("frames"), info.get("seconds")
+    label = "Remuxing" if action == "remux" else "Encoding"
+    fraction, detail = 0, ""
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+        try:
+            for line in proc.stdout:
+                key, _, value = line.strip().partition("=")
+                if key == "frame" and frames and value.isdigit():
+                    fraction = int(value) / frames
+                    label = f"Frame {value} of {frames}"
+                elif key == "out_time_us" and not frames and value.isdigit():
+                    position = int(value) / 1e6
+                    if seconds and seconds > 0:
+                        fraction = position / seconds
+                    else:
+                        label = f"Encoded {position:.1f} s"
+                elif key == "progress":
+                    report((.85 if frames else .96) * min(1, fraction), label)
+                elif not key.isidentifier() or not _:
+                    detail = (detail + line)[-650:]
+        except BaseException:
+            proc.kill()
+            raise
+        if proc.wait():
+            raise ValueError(detail.strip() or "FFmpeg could not process this file.")
+
+
+def transcode(src, tmp, info, action, report=None):
     animation = info.get("animation")
     opts = ["-nostdin", "-xerror", "-n", "-protocol_whitelist", "file"]
     if animation:
@@ -163,7 +196,12 @@ def transcode(src, tmp, info, action):
         else:
             opts += [f"-c:a:{i}", "aac", f"-b:a:{i}", "192k", f"-ar:a:{i}", "48000",
                      f"-ac:a:{i}", str(min(2, a.get("channels") or 2))]
-    execute("ffmpeg", opts + ["-movflags", "+faststart", "-f", "mp4", str(tmp)])
+    opts += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
+    if report:
+        encode_with_progress(opts, info, action, report)
+        report(.86 if animation else .98, "Checking MP4")
+    else:
+        execute("ffmpeg", opts)
     result = probe(tmp)
     if (result["codec"] != "h264" or action_for(tmp, result) != "copy"
             or len(result["audio"]) != len(info["audio"])
@@ -180,6 +218,8 @@ def transcode(src, tmp, info, action):
         with Image.open(src) as im:
             offset = int(bool(im.info.get("default_image")))
             for i, packet in enumerate(timings):
+                if report:
+                    report(.87 + .12 * i / len(timings), "Checking frame timing")
                 im.seek(i + offset)
                 im.load()
                 delay = im.info.get("duration")
@@ -187,7 +227,7 @@ def transcode(src, tmp, info, action):
                     raise ValueError(f"Frame {i+1} timing changed. No output kept.")
 
 
-def save_video(row, check):
+def save_video(row, check, report=None):
     src, dst = Path(row["source"]), Path(row["output"])
     check(src)
     check(dst)
@@ -198,9 +238,13 @@ def save_video(row, check):
     with tempfile.TemporaryDirectory(prefix=".mangapress-", dir=dst.parent) as d:
         tmp = Path(d) / "output.mp4"
         if row["action"] == "copy":
-            shutil.copyfile(src, tmp)
+            with src.open("rb") as source, tmp.open("xb") as target:
+                while block := source.read(4 * 1024 * 1024):
+                    target.write(block)
+                    if report:
+                        report(target.tell() / max(1, row["stamp"][0]), "Copying MP4")
         else:
-            transcode(src, tmp, row["info"], row["action"])
+            transcode(src, tmp, row["info"], row["action"], report)
         check(dst)
         st = src.stat()
         if [st.st_size, st.st_mtime_ns, st.st_ino] != row["stamp"]:

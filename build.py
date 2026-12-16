@@ -9,8 +9,8 @@ import shutil
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-VERSION = "2.0.0"
-APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py", "media.py",
+VERSION = "2.1.0"
+APP = ("MangaPress.cmd", "Window.ps1", "Reader.ps1", "MangaPress.xaml", "reader.py", "media.py", "timing.py",
        "README.txt", "THIRD_PARTY.md")
 FFMPEG = (
     "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",

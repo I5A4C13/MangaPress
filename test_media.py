@@ -6,6 +6,7 @@ import unittest
 from PIL import Image, ImageDraw
 from pypdf import PdfReader
 import media
+import timing
 import test_reader
 from test_reader import snapshot
 
@@ -24,6 +25,40 @@ class MediaTests(unittest.TestCase):
     setUp = test_reader.ReaderTests.setUp
     cli = test_reader.ReaderTests.cli
     preview = test_reader.ReaderTests.preview
+
+    def test_direct_mp4_mode_does_not_export_still_pages(self):
+        animate(self.book / "Loop.webp")
+        row, = self.preview(fmt="mp4")
+        self.assertEqual(row["kind"], "video")
+        self.assertGreater(row["estimate"], 0)
+        result = self.cli(fmt="mp4", tokens=[row["token"]])
+        self.assertIn("saved", result["results"][0])
+        self.assertEqual(list(self.out.iterdir()), [self.out / "Loop.mp4"])
+
+    def test_weighted_progress_and_time_estimates(self):
+        emitted = []
+        now = 0
+        rows = [dict(output="A.pdf", category="pdf", estimate=3),
+                dict(output="B.mp4", category="video", estimate=9)]
+        batch = timing.Batch(rows, emitted.append, lambda: now)
+        batch.start(1, rows[0])
+        now = 3
+        batch.update(.5, "Pages")
+        self.assertEqual(emitted[-1]["percent"], 12.5)
+        self.assertGreater(emitted[-1]["remaining"], 10.5)
+        batch.finish(True)
+        batch.start(2, rows[1])
+        self.assertEqual(emitted[-1]["remaining"], 9)
+        now = 5
+        batch.update(.5, "Encoding")
+        self.assertEqual(emitted[-1]["percent"], 62.5)
+        now = 6
+        batch.update(.4, "Encoding")
+        self.assertEqual(emitted[-1]["percent"], 62.5)
+        now = 7
+        batch.update(1, "Checking")
+        self.assertLess(emitted[-1]["percent"], 100)
+        self.assertGreater(emitted[-1]["remaining"], 0)
 
     def test_mixed_stills_and_movie_same_folder(self):
         folder = self.source / "Orbit"

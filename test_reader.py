@@ -284,6 +284,53 @@ class ReaderTests(unittest.TestCase):
         del after[Path(parent_pdf.name)]
         self.assertEqual(after, before)
 
+    def test_parallel_editions_and_existing_sketch(self):
+        for volume, numbers in enumerate(((1, 2, 3), (4, 5, 6, 7)), 1):
+            folder = self.root / f"作品{volume}[2560px]"
+            folder.mkdir()
+            names = ["星光", "Blank星光" if volume == 1 else "blank星光", "星光C", "星光E"]
+            for idx, name in enumerate(names):
+                for n in reversed(numbers):
+                    Image.new("RGB", (48, 64), (n, idx, 85)).save(folder / f"{name}{n:02}.png")
+            sketch = make_book(folder / "Sketch", pattern="Sketch{}.png")
+            (sketch / "Sketch.pdf").write_bytes(b"existing sketch")
+            (folder / "Bundle.zip").write_bytes(b"unopened")
+            before = snapshot(folder)
+            opts = dict(source=folder, output=folder)
+            rows = self.preview(**opts)
+            self.assertEqual(snapshot(folder), before)
+            self.assertEqual(len(rows), 5)
+            self.assertTrue(rows[-1]["existing"])
+            tokens = [r["token"] for r in rows if r["token"]]
+            self.assertEqual(len(set(tokens)), 4)
+            result = self.cli(tokens=tokens[:1], **opts)
+            self.assertIn("saved", result["results"][0])
+            rows = self.preview(**opts)
+            self.assertEqual([r["token"] for r in rows if r["token"]], tokens[1:])
+            result = self.cli(tokens=tokens, **opts)
+            self.assertIn("issue", result["results"][0])
+            for idx, name in enumerate(names):
+                pdf = PdfReader(folder / (name + ".pdf"))
+                self.assertEqual(len(pdf.pages), len(numbers))
+                for page, n in zip(pdf.pages, numbers):
+                    self.assertEqual(page.images[0].image.getpixel((0, 0)), (n, idx, 85))
+            after = snapshot(folder)
+            self.assertEqual({p: after[p] for p in before}, before)
+            self.assertTrue(all(r["existing"] for r in self.preview(**opts)))
+
+    def test_partial_or_colliding_sets_are_held(self):
+        for k, stems in enumerate((["A1", "A2", "B1", "B3"],
+                                   ["A1", "A2", "A_1", "A_2"],
+                                   ["A1", "A01", "B1", "B2"],
+                                   ["A1", "A2", "B1", "B2", "Cover"])):
+            folder = self.root / str(k)
+            folder.mkdir()
+            for stem in stems:
+                Image.new("RGB", (40, 60)).save(folder / (stem + ".png"))
+            row, = self.preview(source=folder)
+            self.assertFalse(row["token"])
+            self.assertTrue(row["issues"])
+
     def test_uncertain_groups_are_held_for_review(self):
         duplicate = self.book / "01.png"
         duplicate.write_bytes((self.book / "1.png").read_bytes())
