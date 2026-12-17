@@ -25,7 +25,10 @@ def check(path):
             raise ValueError(f'Links and reparse points are not supported: {item}')
 
 def key(p):
-    return tuple(int(s) if i%2 else s.casefold() for i,s in enumerate(re.split('([0-9]+)',p.name)))
+    natural = tuple(int(s) if i % 2 else s.casefold()
+                    for i, s in enumerate(re.split('([0-9]+)', p.name)))
+    # Keep equal numbers (1, 01) in a reproducible order across scans.
+    return natural, len(p.name), p.name.casefold(), p.name
 
 def page_rgb(original):
     rgb = ImageOps.exif_transpose(original)
@@ -107,6 +110,10 @@ def make_cbz(pages, report=None):
             raise ValueError('CBZ verification failed.')
     return buf.getvalue()
 
+class UnclearPages(ValueError):
+    """Names do not determine a unique sequence. Other validation stays independent."""
+
+
 def book_title(files, folder_name, issues):
     """Drop the one varying page counter. Keep fixed volume and edition numbers."""
     if not files:
@@ -115,15 +122,12 @@ def book_title(files, folder_name, issues):
     if len(files) == 1:
         # A standalone page has no shared pattern to establish a title.
         return folder_name
-    ambiguous = ('Unclear page groups. Separate sets need distinct names and the same '
-                 'page numbers, with at least two pages per set. Check for missing or extra pages.')
+    ambiguous = "Unclear page groups. Enable Combine unclear groups to use one book per folder."
     if len({len(row) for row in parts}) != 1:
-        issues.append(ambiguous)
-        return folder_name
+        raise UnclearPages(ambiguous)
     varying = [i for i,col in enumerate(zip(*parts)) if len(set(col)) > 1]
     if len(varying) != 1 or varying[0] % 2 != 1:
-        issues.append(ambiguous)
-        return folder_name
+        raise UnclearPages(ambiguous)
     i = varying[0]
     seen = {}
     for path, fields in zip(files, parts):
@@ -131,8 +135,7 @@ def book_title(files, folder_name, issues):
         if number not in seen:
             seen[number] = path.name
             continue
-        issues.append(f'Duplicate page {number}: {seen[number]} and {path.name}.')
-        return folder_name
+        raise UnclearPages(f'Duplicate page {number}: {seen[number]} and {path.name}.')
     left = ''.join(parts[0][:i]).rstrip()
     right = ''.join(parts[0][i+1:]).lstrip()
     if re.match(r'(?i)(?:px|dpi|ppi)\b', right) or re.search(
@@ -271,7 +274,10 @@ def page_groups(files):
             return whole
         issues = []
         # Use an empty fallback so unnamed groups never share a folder target.
-        title = book_title(pages, "", issues)
+        try:
+            title = book_title(pages, "", issues)
+        except UnclearPages:
+            return whole
         if issues or not title or title.casefold() in titles:
             return whole
         titles.add(title.casefold())
@@ -347,13 +353,26 @@ def book_row(folder, files, sizes, manifest, unknown, kept, notes, separate):
     issues = []
     token, rename_from = '', ''
     existing = False
-    title = book_title(files, folder.name, issues)
+    combined = False
+    try:
+        title = book_title(files, folder.name, issues)
+    except UnclearPages as reason:
+        title = folder.name
+        if args.combine_unclear and not separate:
+            combined = True
+            title += " [Combined]"
+            notes.insert(0, "Combined by folder. All still images in this folder are included in "
+                         "natural filename order. Different editions or repeated pages may appear together.")
+            if len((title + "." + args.format).encode("utf-16-le")) > 510:
+                issues.append("The combined book name exceeds the Windows filename limit.")
+        else:
+            issues.append(str(reason))
     legacy = out / folder.relative_to(root) / (folder.name+'.'+args.format)
     dst = legacy.with_name(title+'.'+args.format)
-    if files:
+    if files and not (combined and issues):
         check(dst)
         if len({max(s) for s in sizes}) > 1:
-            if args.mixed_sizes:
+            if args.mixed_sizes or combined:
                 notes.append("Different page sizes. Review the order and editions.")
             else:
                 issues.append("Different long edges. Check editions before enabling mixed sizes.")
@@ -364,7 +383,7 @@ def book_row(folder, files, sizes, manifest, unknown, kept, notes, separate):
     if unknown:
         issues.append('Unsupported or unrecognized files: '+', '.join(unknown))
     # A folder-named book cannot identify one edition among parallel sets.
-    if files and not separate and not issues and legacy != dst:
+    if files and not separate and not combined and not issues and legacy != dst:
         check(legacy)
         if legacy.is_file():
             if not args.rename_old:
@@ -381,13 +400,13 @@ def book_row(folder, files, sizes, manifest, unknown, kept, notes, separate):
                 except Exception:
                     issues.append(f'Kept {legacy.name}. Could not verify this book.')
     if files and not issues:
-        identity = (str(folder),str(dst),manifest,args.extra_smooth,args.rename_old,args.mixed_sizes)
+        identity = (str(folder),str(dst),manifest,args.extra_smooth,args.rename_old,args.mixed_sizes,combined)
         token = hashlib.sha256(repr(identity).encode()).hexdigest()[:12]
     return dict(kind="book",notes=notes,name=folder.name, folder=str(folder), relative=str(folder.relative_to(root)),
                output=str(dst) if files else '', pages=[p.name for p in files],
                count=len(files), sizes=[f'{w} x {h}' for w,h in sorted(sizes)],
                kept=[n for n in kept if str(folder/n) != rename_from], issues=issues,
-               existing=existing, rename_from=rename_from, token=token)
+               existing=existing, rename_from=rename_from, token=token, combined=combined)
 
 
 def run():
@@ -532,6 +551,7 @@ if __name__=='__main__':
     parser.add_argument('--video-only',action='store_true')
     parser.add_argument('--progress',action='store_true')
     parser.add_argument('--mixed-sizes',action='store_true')
+    parser.add_argument('--combine-unclear',action='store_true')
     parser.add_argument('--batch',action='store_true')
     parser.add_argument('--json',action='store_true')
     args=parser.parse_args()

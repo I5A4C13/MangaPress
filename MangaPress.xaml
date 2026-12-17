@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="MangaPress 2.1  ·  Comic &amp; Media Converter" Width="980" Height="840" MinHeight="620" MinWidth="880" WindowStartupLocation="CenterScreen"
+ Title="MangaPress 2.1.1  ·  Comic &amp; Media Converter" Width="980" Height="840" MinHeight="620" MinWidth="880" WindowStartupLocation="CenterScreen"
  Background="#F4F5FA" Foreground="#162439" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
  <Window.Resources>
   <Style x:Key="Mode" TargetType="RadioButton">
@@ -70,7 +70,7 @@
      <Path Fill="#5042C7" Data="M2,4 L9,6 9,12 2,10 Z M17,7 L24,11 17,16 Z M2,12 L9,14 9,16 2,14 Z"/>
     </Canvas>
    </Border>
-   <TextBlock FontWeight="Bold" FontSize="26" VerticalAlignment="Center" Text="MangaPress 2.1"/>
+   <TextBlock FontWeight="Bold" FontSize="26" VerticalAlignment="Center" Text="MangaPress 2.1.1"/>
    <Border Width="1" Height="22" Margin="16,0" Background="#C8D0DB"/>
    <TextBlock VerticalAlignment="Center" Foreground="#576982" Text="Comic &amp; Media Converter"/>
   </StackPanel>
@@ -105,7 +105,8 @@
        </UniformGrid>
       </Border>
      </DockPanel>
-     <StackPanel x:Name="BookOptions" Orientation="Horizontal" Margin="0,11,0,1" Height="21">
+     <StackPanel x:Name="BookOptions" Margin="0,10,0,1">
+      <StackPanel Orientation="Horizontal" Height="21">
       <TextBlock Text="Book format" Width="116" FontWeight="SemiBold" VerticalAlignment="Center"/>
       <RadioButton x:Name="Pdf" GroupName="Book" IsChecked="True" Content="PDF" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
       <RadioButton x:Name="Cbz" GroupName="Book" Content="CBZ" VerticalContentAlignment="Center"/>
@@ -113,6 +114,12 @@
       <CheckBox x:Name="MixedSizes" Content="Allow mixed sizes" FontSize="13" VerticalContentAlignment="Center" ToolTip="Use only after checking the pages belong to one edition. Each page keeps its own dimensions."/>
       <CheckBox x:Name="ExtraSmooth" Content="Extra smooth (2×)" FontSize="13" Margin="18,0,0,0" VerticalContentAlignment="Center" ToolTip="Double pixel dimensions for viewers with blocky zoom. Leave off for original pixels."/>
       <CheckBox x:Name="RenameOld" Margin="18,0,0,0" Content="Rename matching old books" FontSize="13" VerticalContentAlignment="Center" ToolTip="Verifies every page before renaming old books. Existing targets stay untouched."/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+       <TextBlock Text="Grouping" Width="116" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       <CheckBox x:Name="CombineUnclear" IsChecked="True" Content="Combine unclear groups" FontSize="13" VerticalContentAlignment="Center" ToolTip="If filenames do not define separate sets, include all still pages in this folder in natural filename order. Subfolders stay separate."/>
+       <TextBlock x:Name="CombineHint" Margin="16,0,0,0" Style="{StaticResource Quiet}" VerticalAlignment="Center"/>
+      </StackPanel>
      </StackPanel>
      <TextBlock x:Name="VideoNote" Style="{StaticResource Quiet}" Margin="119,11,0,1" Height="21" Text="Convert animations and videos to MP4. Keep audio and skip still images."/>
     </StackPanel>

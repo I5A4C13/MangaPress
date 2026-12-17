@@ -3,7 +3,7 @@
  [Parameter(Mandatory=$true)][string]$OutputDir,
  [ValidateSet('pdf','cbz','mp4')][string]$Format='pdf',
  [switch]$Write, [switch]$ExtraSmooth, [switch]$RenameOld,
- [switch]$Videos, [switch]$VideoOnly, [switch]$MixedSizes,
+ [switch]$Videos, [switch]$VideoOnly, [switch]$MixedSizes, [switch]$CombineUnclear,
  [string]$Group, [switch]$Json, [string[]]$BatchTokens, [hashtable]$ProgressState
 )
 $ErrorActionPreference='Stop'
@@ -24,6 +24,7 @@ if($BatchTokens){
 if($Videos){$options+="--videos"}
 if($null -ne $ProgressState){$options+="--progress"}
 if($VideoOnly){$options+="--video-only"}
+if($CombineUnclear){$options+="--combine-unclear"}
 if($MixedSizes){$options+="--mixed-sizes"}
 if($Json){$options+="--json"}
 if($ExtraSmooth){$options+="--extra-smooth"}

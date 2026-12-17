@@ -86,6 +86,9 @@ function Reset-Plan {
     Reset-Meter
     $ui.BookMode.Content="$(Get-BookFormat) only"
     $ui.BothMode.Content="$(Get-BookFormat) + MP4"
+    $ui.CombineHint.Text=if($ui.CombineUnclear.IsChecked){
+        "One [Combined] $(Get-BookFormat) per unclear folder, including mixed sizes."
+    }else{'Unclear groups stay on hold.'}
     $ui.BookOptions.Visibility=if($ui.VideoMode.IsChecked){'Collapsed'}else{'Visible'}
     $ui.VideoNote.Visibility=if($ui.VideoMode.IsChecked){'Visible'}else{'Collapsed'}
     $ui.ExtraSmooth.Visibility=if($ui.Pdf.IsChecked){'Visible'}else{'Collapsed'}
@@ -153,13 +156,18 @@ function Update-Totals {
     $video=@($ready | Where-Object {$_.Record.kind -eq 'video'}).Count
     $rename=@($ready | Where-Object {$_.Record.rename_from}).Count
     $books=$ready.Count-$video-$rename
+    $combined=@($ready | Where-Object {$_.Record.combined}).Count
     $saved=@($state.rows | Where-Object {$_.Done}).Count
     $kept=@($state.rows | Where-Object {$_.Record.existing}).Count
     $notices=@($state.rows | Where-Object {$_.InfoOnly}).Count
     $held=$state.rows.Count-$ready.Count-$saved-$kept-$notices
     $ui.NextHeld.Visibility=if($held){'Visible'}else{'Collapsed'}
     $totals=@()
-    if($books){$totals+="$books $(Get-BookFormat)"}
+    if($books){
+        $bookTotal="$books $(Get-BookFormat)"
+        if($combined){$bookTotal+=" ($combined combined)"}
+        $totals+=$bookTotal
+    }
     if($video){$totals+="$video MP4"}
     if($rename){$totals+="$rename to rename"}
     if($saved){$totals+="$saved completed"}
@@ -172,6 +180,8 @@ function Update-Totals {
     $ui.CreateButton.Content=if($ready.Count){"$verb ($($ready.Count))"}else{'Export all'}
     $ui.Status.Text=if($rename){
         "Export will rename $rename verified books. Existing targets stay untouched."
+    }elseif($combined){
+        'Review the page order in [Combined] books. Export all includes them.'
     }elseif($ready.Count){
         'Check a row for details. Export all includes only ready items.'
     }elseif($held){'Select an item on hold to review the reason.'}
@@ -185,7 +195,7 @@ function Show-Plan($records){
         if(!$video -and !$r.count -and !$r.issues.Count -and !$r.kept.Count -and !$r.notes.Count){continue}
         if(!$video -and !$r.count -and $r.kept.Count -and !$r.issues.Count){$r.existing=$true}
         $infoOnly=(!$video -and !$r.count -and !$r.existing -and !$r.issues.Count)
-        $label=if($infoOnly){'Note'}elseif($r.rename_from){'Rename'}elseif($r.token){'Ready'}elseif($r.existing){'Existing'}else{'On hold'}
+        $label=if($infoOnly){'Note'}elseif($r.rename_from){'Rename'}elseif($r.token -and $r.combined){'Combined'}elseif($r.token){'Ready'}elseif($r.existing){'Existing'}else{'On hold'}
         $message=@($r.issues)+@($r.notes)
         if($r.kept.Count){$message+=('Existing books kept: '+($r.kept -join ', '))}
         $name=if($r.output){[IO.Path]::GetFileName($r.output)}else{$r.name}
@@ -195,7 +205,7 @@ function Show-Plan($records){
             'convert' {'MP4   ·   Convert'}
             default {'Video'}
         }}elseif($r.count){"$(Get-BookFormat)   ·   $($r.count) pages"}else{'Folder'}
-        $tint=if($r.existing){'#66738A'}elseif(!$r.token){'#A34D06'}elseif($video){'#067663'}else{'#5144BD'}
+        $tint=if($r.existing){'#66738A'}elseif(!$r.token){'#A34D06'}elseif($r.combined){'#945009'}elseif($video){'#067663'}else{'#5144BD'}
         [pscustomobject]@{Name=$name;Folder=$r.folder;Record=$r;InfoOnly=$infoOnly;Message=($message -join [Environment]::NewLine).Trim()
             Caption="$label   ·   $extra";Tint=$tint;Done=$false}
     })
@@ -241,6 +251,7 @@ function Start-Reader([bool]$writing,[bool]$single=$false){
     if(!$ui.VideoMode.IsChecked -and $ui.RenameOld.IsChecked){$params.RenameOld=$true}
     if($ui.BothMode.IsChecked){$params.Videos=$true}
     if($ui.VideoMode.IsChecked){$params.Format='MP4'}
+    if(!$ui.VideoMode.IsChecked -and $ui.CombineUnclear.IsChecked){$params.CombineUnclear=$true}
     if(!$ui.VideoMode.IsChecked -and $ui.MixedSizes.IsChecked){$params.MixedSizes=$true}
     if(!$ui.VideoMode.IsChecked -and $ui.Pdf.IsChecked -and $ui.ExtraSmooth.IsChecked){$params.ExtraSmooth=$true}
     if(!$params.Source -or !$params.OutputDir){return}
@@ -349,7 +360,7 @@ $ui.PickExport.Add_Click({Select-Location $ui.ExportBox 'Choose the export folde
 foreach($mode in @($ui.BookMode,$ui.VideoMode,$ui.BothMode)){
     $mode.Add_Checked({Reset-Plan})
 }
-foreach($control in @($ui.InPlace,$ui.MixedSizes)){
+foreach($control in @($ui.InPlace,$ui.MixedSizes,$ui.CombineUnclear)){
     $control.Add_Checked({Reset-Plan})
     $control.Add_Unchecked({Reset-Plan})
 }

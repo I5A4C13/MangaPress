@@ -1,7 +1,7 @@
-# MangaPress 2.1
+# MangaPress 2.1.1
 
 Make reading copies and phone-friendly videos from a local comic collection.
-**[Download MangaPress 2.1 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v2.1.0/MangaPress-2.1.0-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
+**[Download MangaPress 2.1.1 for Windows x64](https://github.com/I5A4C13/MangaPress/releases/download/v2.1.1/MangaPress-2.1.1-Windows-x64.zip)** · [All releases and checksums](https://github.com/I5A4C13/MangaPress/releases)
 
 The portable build includes FFmpeg and FFprobe. The source archives require a development environment.
 
@@ -37,7 +37,15 @@ The portable build includes FFmpeg and FFprobe. The source archives require a de
   For example, Star01, Star02, StarC01 and StarC02 make Star and StarC.
   Each existing destination is skipped independently. Folder-based legacy
   rename is disabled for these sets. Archives are listed but never opened.
-  Use Next on hold to review unclear groups, duplicate pages or errors.
+- Combine unclear groups is on by default in the desktop app. If filenames
+  are ambiguous or page numbers repeat within a set, all still images at
+  that folder level go into Folder Name [Combined].pdf or .cbz in natural
+  filename order. This includes different page sizes. Check the preview
+  for repeated pages or mixed editions. Clear this option for strict review.
+  Subfolders, identifiable parallel editions and animations stay separate.
+  Existing combined targets are skipped. Other books are never renamed by
+  this fallback. Unreadable files and explicit version conflicts still need
+  review. Use Next on hold to find them.
 - JPG/JPEG, PNG and static WebP can be mixed. Other supported single-image
   inputs include GIF, BMP, TIFF and AVIF when decodable. Check unsupported
   files, duplicate pages, versions or ambiguous titles before exporting.
@@ -83,6 +91,7 @@ in `dist/tools` or `runtime/tools`. Run `python -m unittest -v test_reader test_
 Tests use synthetic files. Run `python build.py` to build a standalone ZIP
 and a SHA-256 checksum in `dist`. The build verifies all downloads before use.
 
+Use `-CombineUnclear` to enable the same fallback from `Reader.ps1`.
 The default command line previews books only. Add `-Videos` to include media,
 or `-Format MP4` for MP4 only. To export a single item, repeat the same preview
 command with `-Write -Group` and the identifier from its Ready line.

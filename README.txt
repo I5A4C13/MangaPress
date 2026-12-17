@@ -1,4 +1,4 @@
-MangaPress 2.1  |  Comic & Media Converter for Windows x64
+MangaPress 2.1.1  |  Comic & Media Converter for Windows x64
 
 Getting started
 1. Extract the entire archive to a new folder and run MangaPress.cmd.
@@ -28,7 +28,15 @@ Comic books
   For example, Star01, Star02, StarC01 and StarC02 make Star and StarC.
   Each existing destination is skipped independently. Folder-based legacy
   rename is disabled for these sets. Archives are listed but never opened.
-  Use Next on hold to review unclear groups, duplicate pages or errors.
+- Combine unclear groups is on by default in the desktop app. If filenames
+  are ambiguous or page numbers repeat within a set, all still images at
+  that folder level go into Folder Name [Combined].pdf or .cbz in natural
+  filename order. This includes different page sizes. Check the preview
+  for repeated pages or mixed editions. Clear this option for strict review.
+  Subfolders, identifiable parallel editions and animations stay separate.
+  Existing combined targets are skipped. Other books are never renamed by
+  this fallback. Unreadable files and explicit version conflicts still need
+  review. Use Next on hold to find them.
 - JPG/JPEG, PNG and static WebP can be mixed. Other supported single-image
   inputs include GIF, BMP, TIFF and AVIF when decodable. Check unsupported
   files, duplicate pages, versions or ambiguous titles before exporting.

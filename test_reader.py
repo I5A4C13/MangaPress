@@ -331,6 +331,73 @@ class ReaderTests(unittest.TestCase):
             self.assertFalse(row["token"])
             self.assertTrue(row["issues"])
 
+    def test_unclear_folders_combined_independently(self):
+        folder = self.root / "作品 [HD]"
+        folder.mkdir()
+        child = folder / "附录"
+        child.mkdir()
+        names = ["A1.png", "A2.png", "A10.png", "B1.png", "B2.png", "Cover.png"]
+        for index, d in enumerate((folder, child)):
+            for n, name in reversed(list(enumerate(names))):
+                Image.new("RGB", (36, 50+n), (n*30, index, 37)).save(d/name)
+        before = snapshot(folder)
+        for fmt in ("pdf", "cbz"):
+            opts = dict(source=folder, fmt=fmt)
+            rows = self.preview("--combine-unclear", **opts)
+            self.assertEqual(len(rows), 2)
+            for d, row in zip((folder, child), rows):
+                self.assertTrue(row["combined"] and row["token"], row)
+                self.assertEqual(row["pages"], names)
+                self.assertEqual(Path(row["output"]), self.out / d.relative_to(folder) /
+                                 (d.name + " [Combined]." + fmt))
+            tokens = [r["token"] for r in rows]
+            self.assertTrue(all("issue" in r for r in self.cli(tokens=tokens, **opts)["results"]))
+            saved = self.cli("--combine-unclear", tokens=tokens, **opts)["results"]
+            for index, result in enumerate(saved):
+                file = Path(result["saved"])
+                if fmt == "pdf":
+                    pdf = PdfReader(file)
+                    self.assertEqual(len(pdf.pages), len(names))
+                    for n, page in enumerate(pdf.pages):
+                        image = page.images[0].image
+                        self.assertEqual(image.size, (36, 50+n))
+                        self.assertEqual(image.getpixel((0, 0)), (n*30, index, 37))
+                else:
+                    d = (folder, child)[index]
+                    with ZipFile(file) as z:
+                        self.assertEqual([z.read(p) for p in z.namelist()],
+                                         [(d / name).read_bytes() for name in names])
+            self.assertTrue(all(r["existing"] and not r["token"] for r in
+                                self.preview("--combine-unclear", **opts)))
+        self.assertEqual(snapshot(folder), before)
+
+    def test_combined_skip_and_duplicate_tie_order(self):
+        (self.book / "01.png").write_bytes((self.book / "1.png").read_bytes())
+        existing = self.book / (self.book.name + ".pdf")
+        existing.write_bytes(b"keep")
+        flags = ("--combine-unclear", "--rename-old")
+        row, = self.preview(*flags, output=self.book)
+        self.assertTrue(row["combined"] and row["token"] and not row["rename_from"])
+        self.assertEqual(row["pages"], ["1.png", "01.png", "2.png", "10.png"])
+        Path(row["output"]).write_bytes(b"race")
+        before = snapshot(self.book)
+        result = self.cli(*flags, output=self.book, tokens=[row["token"]])
+        self.assertIn("issue", result["results"][0])
+        self.assertEqual(snapshot(self.book), before)
+
+    def test_combining_keeps_editions_and_errors_separate(self):
+        d = self.root / "Editions"
+        d.mkdir()
+        for name in ["Book1", "Book2", "BookC1", "BookC2"]:
+            Image.new("RGB", (60, 80)).save(d / (name + ".png"))
+        rows = self.preview("--combine-unclear", source=d)
+        self.assertEqual([Path(r["output"]).name for r in rows], ["Book.pdf", "BookC.pdf"])
+        self.assertTrue(all(r["token"] and not r["combined"] for r in rows))
+        (d / "BookC2.png").write_bytes(b"broken")
+        row, = self.preview("--combine-unclear", source=d)
+        self.assertFalse(row["token"])
+        self.assertIn("BookC2.png", str(row["issues"]))
+
     def test_uncertain_groups_are_held_for_review(self):
         duplicate = self.book / "01.png"
         duplicate.write_bytes((self.book / "1.png").read_bytes())
